@@ -620,7 +620,6 @@ function App({ openCookies, rememberLanguage, cookieNoticeOpen }) {
             <div>
               <strong>{data?.visitors ? number.format(data.visitors.today) : '—'}</strong>
               <span>{t('Visitors today')}</span>
-              <span className="visitor-lifetime">{t('Lifetime: {n}', { n: data?.visitors ? number.format(data.visitors.lifetime) : '—' })}</span>
             </div>
           </div>
         </div>
@@ -703,7 +702,10 @@ function App({ openCookies, rememberLanguage, cookieNoticeOpen }) {
     </main>
     <footer className="workspace-footer">
       <div className="footer-heading">
-        <a href="/" className="footer-brand">Icarus</a>
+        <div className="footer-identity">
+          <a href="/" className="footer-brand">Icarus</a>
+          <span className="visitor-lifetime">{t('Lifetime visitors: {n}', { n: data?.visitors ? number.format(data.visitors.lifetime) : '—' })}</span>
+        </div>
         <button type="button" data-analytics="platform_status" className={`mode-chip ${demo || simulation ? 'demo' : ''}`}
           data-state={error ? 'error' : !data ? 'waiting' : demo || simulation ? 'demo' : 'live'}
           onClick={() => dialog.current.showModal()}>

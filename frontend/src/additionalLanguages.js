@@ -13,7 +13,7 @@ export const additionalLabels = {
   Previous: ['আগের', 'మునుపటి', 'मागील', 'Zurück', 'Anterior', '前へ', '上一页'],
   Next: ['পরের', 'తదుపరి', 'पुढील', 'Weiter', 'Próxima', '次へ', '下一页'],
   'Visitors today': ['আজকের দর্শক', 'నేటి సందర్శకులు', 'आजचे अभ्यागत', 'Besucher heute', 'Visitantes hoje', '本日の訪問者', '今日访客'],
-  'Lifetime: {n}': ['এখন পর্যন্ত: {n}', 'ఇప్పటివరకు: {n}', 'आजपर्यंत: {n}', 'Insgesamt: {n}', 'Total: {n}', '累計: {n}', '总计：{n}'],
+  'Lifetime visitors: {n}': ['এখন পর্যন্ত দর্শক: {n}', 'ఇప్పటివరకు సందర్శకులు: {n}', 'आजपर्यंतचे अभ्यागत: {n}', 'Besucher insgesamt: {n}', 'Total de visitantes: {n}', '累計訪問者数: {n}', '累计访客：{n}'],
   'Explore world events and see how people are reacting.': [
     'বিশ্বের ঘটনা ও সেগুলো নিয়ে মানুষের প্রতিক্রিয়া দেখুন।', 'ప్రపంచ సంఘటనలు, వాటిపై ప్రజల స్పందనలు చూడండి.',
     'जगभरातील घडामोडी आणि त्यावरील लोकांच्या प्रतिक्रिया पाहा.', 'Entdecke Weltereignisse und die Reaktionen darauf.',

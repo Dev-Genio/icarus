@@ -16,7 +16,7 @@ const labels = {
   Next: ['अगला', 'அடுத்தது', 'Siguiente', 'Suivant'],
   'Related story tags': ['संबंधित खबरों के टैग', 'தொடர்புடைய செய்திக் குறிச்சொற்கள்', 'Etiquetas de noticias relacionadas', 'Tags des articles associés'],
   'Visitors today': ['आज के आगंतुक', 'இன்றைய பார்வையாளர்கள்', 'Visitantes hoy', 'Visiteurs aujourd’hui'],
-  'Lifetime: {n}': ['अब तक: {n}', 'இதுவரை: {n}', 'Histórico: {n}', 'Depuis le lancement : {n}'],
+  'Lifetime visitors: {n}': ['अब तक के आगंतुक: {n}', 'இதுவரை பார்வையாளர்கள்: {n}', 'Visitantes totales: {n}', 'Visiteurs depuis le lancement : {n}'],
   'Privacy policy': ['गोपनीयता नीति', 'தனியுரிமைக் கொள்கை', 'Política de privacidad', 'Politique de confidentialité'],
   'Cookie settings': ['कुकी सेटिंग', 'குக்கி அமைப்புகள்', 'Configuración de cookies', 'Paramètres des cookies'],
   'Platform Status': ['प्लेटफ़ॉर्म की स्थिति', 'தள நிலை', 'Estado de la plataforma', 'État de la plateforme'],

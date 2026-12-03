@@ -277,7 +277,6 @@ h1 {
 .metric strong, .metric span { display: block; }
 .metric strong { font: 700 1.65rem/.95 var(--display); font-variant-numeric: tabular-nums; }
 .metric span { color: var(--muted); font-size: .8rem; margin-top: 4px; }
-.metric .visitor-lifetime { font-size: .7rem; }
 
 .event-search {
   display: flex;
@@ -823,6 +822,8 @@ tbody .sentiment-bar { max-width: 175px; height: 6px; }
   gap: 6px clamp(12px, 2vw, 24px);
 }
 .footer-heading, .footer-navigation { justify-content: space-between; }
+.footer-identity { display: flex; align-items: baseline; flex-wrap: wrap; gap: 3px 14px; min-width: 0; }
+.footer-identity .visitor-lifetime { font-size: .78rem; font-variant-numeric: tabular-nums; }
 .footer-links {
   flex-wrap: wrap;
   row-gap: 0;
@@ -843,7 +844,7 @@ tbody .sentiment-bar { max-width: 175px; height: 6px; }
 .footer-navigation .filter select { width: 103px; padding-inline: 21px 16px; text-overflow: ellipsis; }
 .footer-navigation .filter svg { width: 14px; height: 14px; inset-inline-start: 0; }
 .footer-navigation .filter::after { right: 3px; }
-.footer-heading .mode-chip { gap: 6px; }
+.footer-heading .mode-chip { flex-shrink: 0; gap: 6px; }
 .workspace-footer .status-dot { width: 5px; height: 5px; }
 .workspace-footer [data-state="error"] .status-dot { background: var(--negative); }
 .workspace-footer [data-state="waiting"] .status-dot { background: var(--muted); }
