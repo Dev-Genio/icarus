@@ -24,6 +24,7 @@ from .demo import seed
 from .hosted_analytics import open_hosted_analytics
 from .keywords import REGIONS, key as keyword_key
 from .launch_alerts import save_signup, signup_email
+from .hashtag_topics import hashtag_topics
 from .neon_store import PublicationUnavailable, open_public_data, publish, publish_loop
 from .polling import poll_loop, run_once
 from .public_reactions import REAL_PLATFORMS
@@ -39,7 +40,7 @@ ROOT = Path(__file__).resolve().parent.parent
 
 
 EVENT_ROUTE = re.compile(r"/events/([a-z0-9-]{1,80})/?")
-PUBLIC_API_PATHS = {"/api/dashboard", "/api/stories", "/api/title-translations"}
+PUBLIC_API_PATHS = {"/api/dashboard", "/api/stories", "/api/title-translations", "/api/hashtags"}
 PUBLIC_DOCUMENT_PATHS = {"/", "/robots.txt", "/llms.txt", "/feed.xml", "/sitemap.xml"}
 
 
@@ -387,6 +388,14 @@ def handler_for(path, mode, allow_simulation=False, neon_url=None):
                 return
             with open_public_data(path, None if simulate else neon_url) as db:
                 self.data_source = "neon" if getattr(db, "postgres", False) else "sqlite"
+                if url.path == "/api/hashtags":
+                    text = query.get("q", [""])[0].strip().lstrip("#").casefold()
+                    selected = query.get("tag", [""])[0].strip().lstrip("#").casefold()
+                    if max(len(text), len(selected)) > 64:
+                        self.respond({"error": "Hashtags are limited to 64 characters."}, HTTPStatus.BAD_REQUEST)
+                        return
+                    self.respond(hashtag_topics(db, int(hours), text, selected))
+                    return
                 if url.path in {"/api/dashboard", "/api/stories"}:
                     if max(len(search), len(trend), len(tag)) > 160 or not re.fullmatch(r"[A-Z]{2}(?:-[A-Z0-9]{1,3})?", region):
                         self.respond({"error": "Invalid region or search longer than 160 characters."}, HTTPStatus.BAD_REQUEST)

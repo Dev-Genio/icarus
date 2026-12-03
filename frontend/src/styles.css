@@ -1108,3 +1108,18 @@ body:has(.source-dialog[open]) { overflow: hidden; }
 .tag-explorer .topic-nav button[aria-pressed=true] { background: var(--active-surface); color: var(--active-text); }
 .tag-reaction-list p { overflow-wrap: anywhere; }
 .tag-reaction-list .topic-nav { margin-bottom: 0; }
+
+.discovery-modes { border-bottom: 1px solid var(--border); padding: 8px 0; margin-bottom: 9px; }
+.discovery-modes button { padding: 6px 15px; font-size: 1rem; font-weight: 650; }
+.discovery-modes button[aria-pressed=true], .public-hashtags .topic-nav button[aria-pressed=true] {
+  background: var(--active-surface); color: var(--active-text);
+}
+.trend-mode { padding: 12px 18px; margin: 10px 0; }
+.public-hashtags { padding: clamp(13px, 2.5vw, 26px); margin: 12px 0; }
+.hashtag-mode-head { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
+.hashtag-mode-head h2 { font: 700 2rem/1 var(--display); }
+.hashtag-mode-head .event-search { flex: 0 1 250px; }
+.hashtag-mode-grid { display: grid; grid-template-columns: minmax(200px, 1fr) minmax(0, 2fr); gap: 24px; margin-top: 19px; }
+.hashtag-mode-grid h3 { font: 700 1.4rem/1.15 var(--display); margin-bottom: 6px; }
+.hashtag-mode-grid .tag-reaction-list { max-height: 560px; overflow-y: auto; padding-right: 10px; }
+@media (max-width: 660px) { .hashtag-mode-grid { grid-template-columns: 1fr; } }

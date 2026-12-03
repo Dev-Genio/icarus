@@ -510,8 +510,69 @@ function SourceDialog({ sources, mode, simulation, error, fetching, updatedAt, c
   </dialog>;
 }
 
+const DISCOVERY_MODES = [['news', 'News'], ['trends', 'Search Trends'], ['hashtags', 'Hash Tags']];
+
+function initialDiscoveryMode() {
+  const mode = new URLSearchParams(window.location.search).get('view');
+  return DISCOVERY_MODES.some(([id]) => id === mode) ? mode : 'news';
+}
+
+function PublicHashtags({hours, revision}) {
+  const {t} = useLanguage();
+  const [input, setInput] = useState('');
+  const [query, setQuery] = useState('');
+  const [tag, setTag] = useState('');
+  useEffect(() => {
+    const timer = setTimeout(() => setQuery(input.trim()), 225);
+    return () => clearTimeout(timer);
+  }, [input]);
+  const params = new URLSearchParams({hours, ...(query && {q: query}), ...(tag && {tag})});
+  const {data, loading, error} = usePoll(`/api/hashtags?${params}`, revision);
+  return <section className="panel public-hashtags">
+    <div className="hashtag-mode-head">
+      <h2>{t('Hash Tags')}</h2>
+      <label className="event-search">
+        <Icon name="search" size={17}/>
+        <span className="visually-hidden">{t('Find a hashtag')}</span>
+        <input type="search" value={input} maxLength={64} placeholder={t('Find a hashtag')}
+          onChange={event => { setInput(event.target.value); setTag(''); }}/>
+      </label>
+    </div>
+    {loading && !data && <p role="status" className="small-empty">{t('Loading hashtags…')}</p>}
+    {error && <p className="small-empty">{t('Hashtags could not be loaded.')}</p>}
+    {data && !data.tags.length && <p className="small-empty">{t('No hashtags match this search and time range.')}</p>}
+    {data?.tags.length > 0 && <nav className="topic-nav" aria-label={t('Hash Tags')}>
+      {data.tags.map(item => <button type="button" key={item.id} aria-pressed={item.id === data.selected?.id}
+        onClick={() => setTag(item.id)}>#{item.label} · {number.format(item.count)}</button>)}
+    </nav>}
+    {data?.selected && <div className="hashtag-mode-grid">
+      <section aria-label={t('Emotion breakdown')}>
+        <h3>#{data.selected.label}</h3>
+        <p className="small-empty">{t('Emotions describe the whole reaction.')}</p>
+        <EmotionBreakdown counts={data.emotions} total={data.selected.count}/>
+      </section>
+      <section>
+        <h3>{t('Posts and comments')}</h3>
+        <ul className="report-list tag-reaction-list">
+          {data.reactions.map((row, index) => {
+            const href = external(row.url);
+            return <li key={`${row.posted_at}-${index}`}>
+              <a href={eventPath(row.story_id)}>{row.title}</a>
+              <p>{row.reaction}</p>
+              <span>{href ? <a href={href} target="_blank" rel="noreferrer">{PLATFORM[row.platform] ?? row.platform}</a> : (PLATFORM[row.platform] ?? row.platform)}
+                {row.emotion && ` · ${emotionLabel(row.emotion, t)}`}</span>
+            </li>;
+          })}
+        </ul>
+      </section>
+    </div>}
+    {data?.sampled && <p className="small-empty">{t('Showing hashtags from the latest 10,000 reactions in this time range.')}</p>}
+  </section>;
+}
+
 function App({ openCookies, rememberLanguage, cookieNoticeOpen }) {
   const [hours, setHours] = useState('168');
+  const [discoveryMode, setDiscoveryMode] = useState(initialDiscoveryMode);
   const [darkMode, setDarkMode] = useState(() => document.documentElement.dataset.theme === 'dark');
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [mapView, setMapView] = useState('globe');
@@ -660,7 +721,17 @@ function App({ openCookies, rememberLanguage, cookieNoticeOpen }) {
     setSelection(null);
     setLinkedEvent(null);
     setFocus(null);
-    if (window.location.pathname !== '/') window.history.replaceState(null, '', '/');
+    if (window.location.pathname !== '/') window.history.replaceState(null, '', discoveryMode === 'trends' ? '/?view=trends' : '/');
+  }
+
+  function changeDiscoveryMode(value) {
+    setDiscoveryMode(value);
+    if (value === 'trends') setTopic('');
+    if (value === 'news' && trend) setTrend('');
+    const url = new URL(window.location.href);
+    if (value === 'news') url.searchParams.delete('view');
+    else url.searchParams.set('view', value);
+    window.history.replaceState(window.history.state, '', url);
   }
 
   function toggleTheme() {
@@ -703,29 +774,37 @@ function App({ openCookies, rememberLanguage, cookieNoticeOpen }) {
           </div>
         </div>
       </div>
+      <nav className="topic-nav discovery-modes" aria-label={t('Discovery views')}>
+        {DISCOVERY_MODES.map(([value, label]) => <button type="button" key={value}
+          aria-pressed={discoveryMode === value} onClick={() => changeDiscoveryMode(value)}>{t(label)}</button>)}
+      </nav>
       <div className="discovery-search">
         <div className="search-tools">
-          <label className="event-search">
+          {discoveryMode !== 'hashtags' && <label className="event-search">
             <Icon name="search" size={19}/>
             <span className="visually-hidden">{t('Search events')}</span>
             <input type="search" value={searchInput} maxLength={160} placeholder={t('Search events')}
               onChange={event => changeSearch(event.target.value)}/>
-          </label>
+          </label>}
           <Filter icon="hourglass" label="Time range" analytics="time_range" value={hours} onChange={setHours} options={TIME_RANGES}/>
-          <button className="filter-jump" type="button" data-analytics="view_filters" aria-controls="view-controls" aria-expanded={filtersOpen}
+          {discoveryMode !== 'hashtags' && <button className="filter-jump" type="button" data-analytics="view_filters"  aria-controls="view-controls" aria-expanded={filtersOpen}
             onClick={() => setFiltersOpen(open => !open)}>
             <Icon name="clayTablets" size={16}/>{t(filtersOpen ? 'Hide filters' : 'View filters')}
-          </button>
+          </button>}
           <button className="theme-toggle" type="button" data-analytics="theme" onClick={toggleTheme}
             aria-label={t(darkMode ? 'Light mode' : 'Dark mode')} title={t(darkMode ? 'Light mode' : 'Dark mode')}>
             <Icon name={darkMode ? 'sun' : 'moon'} size={18}/>
           </button>
         </div>
       </div>
-      <section className="view-controls" id="view-controls" aria-label={t('View filters')} hidden={!filtersOpen}>
-        {!demo && <RegionalTrends regions={data?.trend_regions} rows={data?.regional_trends ?? []}
+      {discoveryMode === 'hashtags' ? <PublicHashtags hours={hours} revision={revision}/> : <>
+      {discoveryMode === 'trends' && <div className="panel trend-mode">
+        {!demo ? <RegionalTrends regions={data?.trend_regions} rows={data?.regional_trends ?? []}
           region={region} selected={trend} changeRegion={value => selectTrend(value, '')}
-          selectTrend={selectTrend} loading={loading} topic={topic} hours={hours}/>}
+          selectTrend={selectTrend} loading={loading} topic={topic} hours={hours}/>
+          : <p className="small-empty">{t('Search trends are available with live data.')}</p>}
+      </div>}
+      <section className="view-controls" id="view-controls" aria-label={t('View filters')} hidden={!filtersOpen}>
         <div className="control-section scope-section">
           <div className="control-heading"><Icon name="clayTablets" size={17}/><h2>{t('View filters')}</h2></div>
           <div className="filters">
@@ -778,6 +857,7 @@ function App({ openCookies, rememberLanguage, cookieNoticeOpen }) {
       </div>
       <EventList filters={filters} selected={selected?.id} onSelect={select} searching={searching}
         waitingForSearch={waitingForSearch} revision={revision} tag={tag} selectTag={selectTag}/>
+      </>}
     </main>
     <footer className="workspace-footer">
       <div className="footer-heading">
