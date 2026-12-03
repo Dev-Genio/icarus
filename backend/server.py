@@ -39,6 +39,13 @@ ROOT = Path(__file__).resolve().parent.parent
 
 
 EVENT_ROUTE = re.compile(r"/events/([a-z0-9-]{1,80})/?")
+PUBLIC_API_PATHS = {"/api/dashboard", "/api/stories", "/api/title-translations"}
+PUBLIC_DOCUMENT_PATHS = {"/", "/robots.txt", "/llms.txt", "/feed.xml", "/sitemap.xml"}
+
+
+def public_api_path(path):
+    return path in PUBLIC_API_PATHS or re.fullmatch(r"/api/events/[a-z0-9-]{1,80}/reactions", path) is not None
+
 
 
 def collector_health(last_write):
@@ -78,6 +85,8 @@ def handler_for(path, mode, allow_simulation=False, neon_url=None):
             body = json.dumps(data, ensure_ascii=False, separators=(",", ":")).encode()
             self.send_response(status)
             self.send_header("Content-Type", "application/json; charset=utf-8")
+            if hosted and self.command in {"GET", "HEAD"} and public_api_path(self.request_url()[0].path):
+                self.send_header("Access-Control-Allow-Origin", "*")
             if getattr(self, "data_source", None):
                 self.send_header("X-Icarus-Data-Source", self.data_source)
             if len(body) >= 16_384:
@@ -90,13 +99,14 @@ def handler_for(path, mode, allow_simulation=False, neon_url=None):
                         break
             self.send_header("Content-Length", str(len(body)))
             self.send_header("Cache-Control", "no-store")
-            if hosted and self.command == "GET" and status == HTTPStatus.OK and getattr(self, "data_source", None) == "neon":
+            if hosted and self.command in {"GET", "HEAD"} and status == HTTPStatus.OK and getattr(self, "data_source", None) == "neon":
                 self.send_header("Vercel-CDN-Cache-Control", "max-age=10, stale-while-revalidate=20")
             self.end_headers()
-            try:
-                self.wfile.write(body)
-            except (BrokenPipeError, ConnectionResetError):
-                pass
+            if self.command != "HEAD":
+                try:
+                    self.wfile.write(body)
+                except (BrokenPipeError, ConnectionResetError):
+                    pass
 
         def document(self, body, media_type, status, head_only, *, private=False, public_feed=False):
             self.send_response(status)
@@ -106,6 +116,8 @@ def handler_for(path, mode, allow_simulation=False, neon_url=None):
                 self.private_stats_headers()
             else:
                 self.send_header("Cache-Control", "no-cache")
+                if hosted and self.request_url()[0].path in PUBLIC_DOCUMENT_PATHS:
+                    self.send_header("Access-Control-Allow-Origin", "*")
                 if public_feed and hosted and status == HTTPStatus.OK:
                     self.send_header("Vercel-CDN-Cache-Control", "max-age=60, stale-while-revalidate=120")
             self.end_headers()
@@ -299,6 +311,9 @@ def handler_for(path, mode, allow_simulation=False, neon_url=None):
 
         def do_HEAD(self):
             url, query = self.request_url()
+            if public_api_path(url.path):
+                self.do_GET()
+                return
             try:
                 if url.path.rstrip("/") in {"/stats", stats.SIGNUPS_PATH}:
                     self.stats_view(url.path.rstrip("/"), query, head_only=True)

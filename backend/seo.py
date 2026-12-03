@@ -100,11 +100,9 @@ def robots(origin, indexing):
     rules = [
         "User-agent: *",
         "Disallow: /stats",
-        "Disallow: /api/",
-        "Allow: /api/dashboard",
-        "Allow: /api/stories",
-        "Allow: /api/events/",
-        "Allow: /api/title-translations",
+        "Disallow: /api/analytics",
+        "Disallow: /api/launch-alerts",
+        "Allow: /",
     ]
     if indexing:
         rules.append(f"Sitemap: {origin}/sitemap.xml")
@@ -119,8 +117,8 @@ def agent_guide(origin):
 ## Data
 
 - [RSS archive]({origin}/feed.xml) — Start here for bulk reading. Each page contains up to 50 canonical stories with headlines, summaries, publisher reports, discussion links, tags, location, and deduplicated public reactions. Follow the Atom `next` link for older stories.
-- [Story list API]({origin}/api/stories?hours=168&country=all&story_reactions=all&page_size=50&page=1) — Paginated JSON for the latest seven days. Follow the `page` and `pages` fields. Use `q` for search, `topic` for topic, and `lang` for cached headline translations.
-- [Dashboard API]({origin}/api/dashboard?hours=168) — Recent stories, sentiment and emotion counts, regional trends, source status, and the latest publication timestamp.
+- [Story list API]({origin}/api/stories?hours=168&country=all&story_reactions=all&page_size=10&page=1) — Paginated JSON for the latest seven days. Follow the `page` and `pages` fields. Use `q` for search, `topic` for topic, and `lang` for cached headline translations.
+- [Dashboard API]({origin}/api/dashboard?hours=24&coverage=reacted) — The last 24 hours of stories with reactions, sentiment and emotion counts, regional trends, source status, and the latest publication timestamp.
 - [Public sitemap]({origin}/sitemap.xml) — Canonical story pages and site navigation.
 - [Dashboard]({origin}/) — Interactive view for people.
 

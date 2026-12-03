@@ -38,7 +38,22 @@
     </script>
   </head>
   <body>
-    <div id="root"></div>
+    <div id="root">
+      <main class="workspace">
+        <h1>Icarus</h1>
+        <p>Explore global news, publisher reports, and public reactions. Icarus links stories to their
+          sources and shows the sentiment and emotions expressed in collected discussions.</p>
+        <nav aria-label="Public Icarus data">
+          <ul>
+            <li><a href="/feed.xml">RSS story and reaction archive</a></li>
+            <li><a href="/llms.txt">Reader and agent guide</a></li>
+            <li><a href="/api/stories?hours=168&amp;country=all&amp;story_reactions=all">Story list JSON</a></li>
+            <li><a href="/api/dashboard?hours=24&amp;coverage=reacted">Dashboard JSON</a></li>
+            <li><a href="/sitemap.xml">Sitemap</a></li>
+          </ul>
+        </nav>
+      </main>
+    </div>
     <script type="module" src="/src/main.jsx"></script>
   </body>
 </html>
