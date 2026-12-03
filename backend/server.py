@@ -405,7 +405,8 @@ def handler_for(path, mode, allow_simulation=False, neon_url=None):
                         self.respond({"error": "Invalid topic."}, HTTPStatus.BAD_REQUEST)
                         return
                     self.respond(hashtag_topics(db, int(hours), text, selected, hashtag_region, topic,
-                                               auto_select=query.get("autoselect", ["1"])[0] != "0"))
+                                               auto_select=query.get("autoselect", ["1"])[0] != "0",
+                                               require_detailed=require_detailed))
                     return
                 if url.path in {"/api/dashboard", "/api/stories"}:
                     if max(len(search), len(trend), len(tag)) > 160 or any(

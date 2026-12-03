@@ -693,8 +693,9 @@ function PublicHashtags({data, loading, error, hours, region, onRegion, onTag, e
           {data.selected.regions.map(([name, count]) => <button type="button" key={name}
             aria-pressed={name === region} onClick={() => onRegion(name === region ? '' : name)}>{name} · {number.format(count)}</button>)}
         </nav>}
-        <p className="small-empty">{t('Regions describe linked story locations. Emotions describe the whole reaction.')}</p>
-        <ReactionSummary counts={data.sentiments} emotions={data.emotions} total={data.selected.count} pending={data.pending}/>
+        <p className="small-empty">{t('All reactions across linked stories, counted once.')} {' '}
+          {t('{n} explicit hashtag matches', {n: number.format(data.selected.count)})}</p>
+        {data.linked_story_reactions && <ReactionSummary {...data.linked_story_reactions}/>}
       </section>
       {loadingStories ? <p className="small-empty" role="status">{t('Loading linked story breakdowns…')}</p>
         : <LinkedHeadlines key={`${region}:${data.selected.id}`} stories={linkedHeadlines}/>}

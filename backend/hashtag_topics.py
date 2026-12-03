@@ -6,7 +6,7 @@ from datetime import timedelta
 
 from .hashtags import extract_hashtags
 from .news import COUNTRY_LABELS, COUNTRY_NAMES
-from .store import now, reaction_window, stamp
+from .store import now, reaction_window, stamp, trend_reaction_summary
 from .topics import event_topics
 
 SCAN_LIMIT = 10000
@@ -20,7 +20,7 @@ def story_region(location):
     return ""
 
 
-def hashtag_topics(db, hours, query="", selected="", region="", topic="", *, auto_select=True):
+def hashtag_topics(db, hours, query="", selected="", region="", topic="", *, auto_select=True, require_detailed=False):
     postgres = getattr(db, "postgres", False)
     source = "to_jsonb(r)->>'hashtags'" if postgres else "r.source_text"
     window, params = reaction_window(hours, stamp(now() - timedelta(hours=hours)))
@@ -99,7 +99,10 @@ def hashtag_topics(db, hours, query="", selected="", region="", topic="", *, aut
                            total=len(group), reactions=[sample(row) for row in group[:8]], **counts(group)))
 
     overall = counts(matches)
+    linked_story_reactions = trend_reaction_summary(
+        db, list(grouped_stories), hours, require_detailed=require_detailed)
     return {
+        "linked_story_reactions": linked_story_reactions,
         "sentiments": overall["counts"],
         "pending": overall["pending"],
         "tags": [summary(tag) for tag in ranked[:36]],
