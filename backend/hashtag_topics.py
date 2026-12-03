@@ -20,7 +20,7 @@ def story_region(location):
     return ""
 
 
-def hashtag_topics(db, hours, query="", selected="", region="", topic=""):
+def hashtag_topics(db, hours, query="", selected="", region="", topic="", *, auto_select=True):
     postgres = getattr(db, "postgres", False)
     source = "to_jsonb(r)->>'hashtags'" if postgres else "r.source_text"
     window, params = reaction_window(hours, stamp(now() - timedelta(hours=hours)))
@@ -60,7 +60,7 @@ def hashtag_topics(db, hours, query="", selected="", region="", topic=""):
               for tag, matches in groups.items()}
     ranked = sorted((tag for tag, values in scoped.items() if values), key=lambda tag: (-len(scoped[tag]), tag))
     if selected not in ranked:
-        selected = ranked[0] if ranked else ""
+        selected = ranked[0] if auto_select and ranked else ""
     matches = scoped.get(selected, [])
 
     def summary(tag):

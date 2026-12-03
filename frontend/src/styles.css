@@ -691,7 +691,7 @@ h1 {
 .empty-detail { min-height: 250px; height: 100%; display: grid; place-content: center; text-align: center; padding: 24px; color: var(--muted); }
 .empty-detail h2 { color: var(--ink); }
 .empty-icon { margin: auto; color: var(--link); }
-.reaction-panel { max-height: 345px; overflow: auto; }
+.reaction-panel { max-height: 345px; overflow-y: auto; overflow-x: hidden; overflow-wrap: anywhere; }
 .reaction + .reaction { border-top: 1px solid var(--border); margin-top: 11px; padding-top: 11px; }
 .reaction > div, .reaction footer { display: flex; justify-content: space-between; gap: 8px; font-size: .8125rem; color: var(--muted); }
 .reaction p { color: var(--ink); font-size: .94rem; line-height: 1.45; margin: 6px 0; overflow-wrap: anywhere; }
@@ -976,7 +976,7 @@ body:has(.source-dialog[open]) { overflow: hidden; }
     scrollbar-width: thin;
   }
   .event-detail:focus-visible { outline-offset: -3px; }
-  .event-detail .tabs { position: sticky; top: 0; z-index: 1; }
+  .event-detail .event-tab-rail { position: sticky; top: 0; z-index: 1; }
   .event-detail .reaction-panel { max-height: none; overflow: visible; }
 }
 @media (max-width: 1020px) {
@@ -1201,3 +1201,21 @@ body:has(.source-dialog[open]) { overflow: hidden; }
 .linked-story-reactions li { border: 0; border-bottom: 1px solid var(--row-line); }
 .linked-story-reactions li:last-child { border-bottom: 0; }
 .linked-story-reactions p { margin: 0 0 3px; overflow-wrap: anywhere; }
+
+
+.scroll-rail { display: grid; grid-template-columns: minmax(0, 1fr); min-width: 0; }
+.scroll-rail.has-scroll { grid-template-columns: 31px minmax(0, 1fr) 31px; }
+.scroll-viewport { min-width: 0; overscroll-behavior-inline: contain; }
+.scroll-viewport.discovery-modes { flex-wrap: nowrap; overflow-x: auto; }
+.scroll-viewport.discovery-modes button { flex: none; white-space: nowrap; }
+.scroll-arrow {
+  display: grid; place-items: center; min-width: 0; min-height: 34px;
+  align-self: center; padding: 0; border: 1px solid var(--border);
+  color: var(--link); background: var(--control);
+}
+.scroll-arrow:hover:not(:disabled) { background: var(--accent-surface); border-color: var(--gold); }
+.scroll-arrow:disabled { opacity: .4; cursor: default; }
+.scroll-arrow-left svg { transform: rotate(180deg); }
+.story-table-rail .scroll-arrow { align-self: start; }
+.event-tab-rail { background: var(--paper); }
+.event-tab-rail .tabs > button { flex: none; }

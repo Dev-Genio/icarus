@@ -123,6 +123,49 @@ function Filter({ icon, label, value, onChange, options, analytics }) {
   </label>;
 }
 
+function HorizontalScroll({as: View = 'div', className, railClass = '', label, children}) {
+  const {t} = useLanguage();
+  const rail = useRef(null);
+  const viewport = useRef(null);
+  const id = useId();
+  const [edges, setEdges] = useState({overflow: false, left: false, right: false});
+
+  useEffect(() => {
+    const element = viewport.current;
+    function measure() {
+      const overflow = element.scrollWidth > rail.current.clientWidth + 1;
+      const left = overflow && element.scrollLeft > 1;
+      const right = overflow && element.scrollWidth - element.clientWidth - element.scrollLeft > 1;
+      setEdges(previous => previous.overflow === overflow && previous.left === left && previous.right === right
+        ? previous : {overflow, left, right});
+    }
+    const observer = new ResizeObserver(measure);
+    observer.observe(rail.current);
+    observer.observe(element);
+    for (const child of element.children) observer.observe(child);
+    element.addEventListener('scroll', measure, {passive: true});
+    measure();
+    return () => {
+      observer.disconnect();
+      element.removeEventListener('scroll', measure);
+    };
+  }, [children]);
+
+  function move(direction) {
+    const element = viewport.current;
+    element.scrollBy({left: direction * Math.max(80, element.clientWidth * .72),
+      behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth'});
+  }
+
+  return <div ref={rail} className={`scroll-rail ${railClass} ${edges.overflow ? 'has-scroll' : ''}`}>
+    {edges.overflow && <button type="button" className="scroll-arrow scroll-arrow-left" aria-label={t('Scroll left')}
+      aria-controls={id} disabled={!edges.left} onClick={() => move(-1)}><Icon name="chevron" size={17}/></button>}
+    <View ref={viewport} id={id} className={`scroll-viewport ${className}`} aria-label={label}>{children}</View>
+    {edges.overflow && <button type="button" className="scroll-arrow scroll-arrow-right" aria-label={t('Scroll right')}
+      aria-controls={id} disabled={!edges.right} onClick={() => move(1)}><Icon name="chevron" size={17}/></button>}
+  </div>;
+}
+
 function SentimentBar({ counts, total, pending = 0, shares = percentages(counts, total) }) {
   const { t } = useLanguage();
   return <div className="sentiment-bar" aria-label={total ? SENTIMENTS.map(
@@ -152,7 +195,7 @@ function RegionalTrends({ rows, region, selected, selectedRegion, selectTrend, l
       detail={<><a href={`https://trends.google.com/trending${region === 'WW' ? '' : `?geo=${encodeURIComponent(region)}`}`}
         target="_blank" rel="noreferrer">Google Trends</a> · {t(RANGE_LABELS[hours])}</>}
       action={selected && <button className="clear-trend" type="button" onClick={() => selectTrend(region, '')}>{t('Clear keyword filter')}</button>}/>
-    {rows.length ? <nav className="discovery-choices" aria-label={t('Search Trends')}>
+    {rows.length ? <HorizontalScroll as="nav" className="discovery-choices" label={t('Search Trends')}>
       {rows.map(row => {
         const active = selected === row.keyword && selectedRegion === row.region;
         return <button key={`${row.region}:${row.keyword}`} type="button" aria-pressed={active}
@@ -160,7 +203,7 @@ function RegionalTrends({ rows, region, selected, selectedRegion, selectTrend, l
           <strong>{row.label}</strong><small>{region === 'WW' && `${row.region_name} · `}{row.volume ? t('{n} searches', { n: row.volume }) : t('Volume unavailable')}</small>
         </button>;
       })}
-    </nav> : loading ? <p className="small-empty" role="status">{t('Loading regional trends…')}</p>
+    </HorizontalScroll> : loading ? <p className="small-empty" role="status">{t('Loading regional trends…')}</p>
       : <p className="small-empty">{topic ? t('No recent {topic} trends linked to news in this region.', { topic: t(topic) }) : t('No recent trends available for this region.')}</p>}
   </section>;
 }
@@ -305,13 +348,13 @@ function EventDetail({ event, person, query, revision, simulation, missing, load
         {event.time_basis === 'first_seen' && `${t('First seen')} `}{formatDate.format(new Date(event.occurred_at))}
       </time><a href={eventPath(event.id)}>{t('Event link')}</a></div>
     </div>
-    <div className="tabs" aria-label="Event details">
+    <HorizontalScroll className="tabs" railClass="event-tab-rail" label={t('Event details')}>
       <button type="button" data-analytics="story_tab" className={tab === 'overview' ? 'active' : ''} aria-pressed={tab === 'overview'} onClick={() => openTab('overview')}><Icon name="theatreMask" size={15}/>{t('Sentiment')}</button>
       <button type="button" data-analytics="story_tab" className={tab === 'reactions' ? 'active' : ''} aria-pressed={tab === 'reactions'} onClick={() => openTab('reactions')}><Icon name="amphitheatre" size={15}/>{t('Reactions')}</button>
       <button type="button" data-analytics="story_tab" className={tab === 'keywords' ? 'active' : ''} aria-pressed={tab === 'keywords'} onClick={() => openTab('keywords')}><Icon name="seal" size={15}/>{t('Keywords')}</button>
       <button type="button" data-analytics="story_tab" className={tab === 'hashtags' ? 'active' : ''} aria-pressed={tab === 'hashtags'} onClick={() => openTab('hashtags')}><Icon name="seal" size={15}/>{t('Hashtags')}</button>
       <button type="button" data-analytics="story_tab" className={tab === 'sources' ? 'active' : ''} aria-pressed={tab === 'sources'} onClick={() => openTab('sources')}><Icon name="papyrus" size={15}/>{t('Sources')}</button>
-    </div>
+    </HorizontalScroll>
     {tab === 'overview' ? <div className="detail-content overview">
       <div className="breakdown-title"><h3>{t('Reaction sentiment')}</h3><span>{t(person ? PERSON[person] : 'All people')}</span></div>
       <SentimentBar counts={event.counts} total={scored} pending={event.pending} shares={shares}/>
@@ -461,7 +504,7 @@ function EventList({ filters, selected, onSelect, searching, waitingForSearch, r
       {(tags.length > 0 || tag) && <Filter icon="seal" label="Story tag" value={tag} onChange={selectTag}
         options={[[ '', 'All tags' ], ...[...new Set(tag ? [tag, ...tags] : tags)].map(value => [value, value])]}/>}
     </div>
-    {events.length ? <div className="table-scroll"><table>
+    {events.length ? <HorizontalScroll className="table-scroll" railClass="story-table-rail" label={t('Stories')}><table>
       <thead><tr><th scope="col">{t('Event')}</th><th scope="col">{t('Location')}</th><th scope="col" aria-sort="descending">{t('Latest coverage')}</th><th scope="col">{t('Sentiment')}</th><th scope="col">{t('Reactions')}</th></tr></thead>
       <tbody>{events.map(event => <tr className={event.id === selected ? 'selected-row' : ''} key={event.id} data-event-id={event.id}>
         <th scope="row"><button type="button" data-analytics="story_list" aria-current={event.id === selected ? 'true' : undefined} onClick={() => onSelect(event, true)}>
@@ -470,7 +513,7 @@ function EventList({ filters, selected, onSelect, searching, waitingForSearch, r
         <td>{event.location || t('Location unavailable')}</td><td><time dateTime={event.latest_report_at || event.occurred_at}>{event.time_basis === 'first_seen' && event.latest_report_at === event.occurred_at && `${t('First seen')} `}{formatDate.format(new Date(event.latest_report_at || event.occurred_at))}</time></td><td><SentimentBar counts={event.counts} total={event.total - (event.pending || 0)} pending={event.pending}/></td>
         <td>{number.format(event.total)}</td>
       </tr>)}</tbody>
-    </table></div> : fetching ? <p className="small-empty list-empty" role="status">{t('Loading events…')}</p>
+    </table></HorizontalScroll> : fetching ? <p className="small-empty list-empty" role="status">{t('Loading events…')}</p>
       : <p className="small-empty list-empty">{error ? t('Connection interrupted') : t('No events match these list filters.')}</p>}
     {current?.pages > 1 && <nav className="event-pagination" aria-label={t('Story pages')}>
       <button type="button" onClick={() => goToPage(current.page - 1)}
@@ -629,10 +672,10 @@ function PublicHashtags({data, loading, error, hours, region, onRegion, onTag}) 
     {loading && !data && <p role="status" className="small-empty">{t('Loading hashtags…')}</p>}
     {error && <p className="small-empty">{t('Hashtags could not be loaded.')}</p>}
     {data && !data.tags.length && <p className="small-empty">{t('No hashtags match this search and time range.')}</p>}
-    {data?.tags.length > 0 && <nav className="discovery-choices" aria-label={t('Hash Tags')}>
+    {data?.tags.length > 0 && <HorizontalScroll as="nav" className="discovery-choices" label={t('Hash Tags')}>
       {data.tags.map(item => <button type="button" key={item.id} aria-pressed={item.id === data.selected?.id}
-        onClick={() => onTag(item.id)}><strong>#{item.label}</strong><small>{number.format(item.count)} {t('reactions')}</small></button>)}
-    </nav>}
+        onClick={() => onTag(item.id === data.selected?.id ? '' : item.id)}><strong>#{item.label}</strong><small>{number.format(item.count)} {t('reactions')}</small></button>)}
+    </HorizontalScroll>}
     {data?.selected && <div className="hashtag-mode-grid">
       <section aria-label={t('Emotion breakdown')}>
         <h3>#{data.selected.label}</h3>
@@ -685,7 +728,7 @@ function App({ openCookies, rememberLanguage, cookieNoticeOpen }) {
   const launchAlert = useRef(null);
   const mapPanel = useRef(null);
   const detail = useRef(null);
-  const hashtagsParams = new URLSearchParams({hours, ...(hashtagQuery && {q: hashtagQuery}),
+  const hashtagsParams = new URLSearchParams({hours, autoselect: '0', ...(hashtagQuery && {q: hashtagQuery}),
     ...(selectedHashtag && {tag: selectedHashtag}), ...(hashtagRegion && {tag_region: hashtagRegion}), ...(topic && {topic})});
   const hashtagFeed = usePoll(isHashtagMode ? `/api/hashtags?${hashtagsParams}` : null, revision);
   const scope = isHashtagMode ? hashtagFeed.data?.story_ids?.join(',') : '';
@@ -843,6 +886,13 @@ function App({ openCookies, rememberLanguage, cookieNoticeOpen }) {
       setSelection(null);
       setLinkedEvent(null);
     }
+    if (value === 'hashtags' && discoveryMode !== 'hashtags') {
+      setSelectedHashtag('');
+      setSelection(null);
+      setLinkedEvent(null);
+      setListSelection(null);
+      setFocus(null);
+    }
     if (value === 'news' && trend) setTrend('');
     const url = new URL(window.location.href);
     if (value === 'news') url.searchParams.delete('view');
@@ -909,10 +959,10 @@ function App({ openCookies, rememberLanguage, cookieNoticeOpen }) {
           </div>
         </div>
       </div>
-      <nav className="topic-nav discovery-modes" aria-label={t('Discovery views')}>
+      <HorizontalScroll as="nav" className="topic-nav discovery-modes" label={t('Discovery views')}>
         {DISCOVERY_MODES.map(([value, label]) => <button type="button" key={value}
           aria-pressed={discoveryMode === value} onClick={() => changeDiscoveryMode(value)}>{t(label)}</button>)}
-      </nav>
+      </HorizontalScroll>
       <div className="discovery-search">
         <div className="search-tools">
           <label className="event-search">
@@ -928,7 +978,7 @@ function App({ openCookies, rememberLanguage, cookieNoticeOpen }) {
           {discoveryMode === 'trends' && <Filter icon="globe" label="Trend region" value={region}
             onChange={value => selectTrend(value, '')} options={[[ 'WW', 'Worldwide' ], ...Object.entries(data?.trend_regions ?? {IN: 'India'})]}/>}
           {isHashtagMode && <Filter icon="globe" label="Hashtag region" value={hashtagRegion}
-            onChange={value => chooseHashtag(selectedHashtag || hashtagFeed.data?.selected?.id || '', value)}
+            onChange={value => chooseHashtag(selectedHashtag, value)}
             options={[[ '', 'All regions' ], ...[...new Set([...(hashtagFeed.data?.regions ?? []), ...(hashtagRegion ? [hashtagRegion] : [])])].map(name => [name, name])]}/>}
           <Filter icon="hourglass" label="Time range" analytics="time_range" value={hours} onChange={setHours} options={TIME_RANGES}/>
           {discoveryMode !== 'hashtags' && <button className="filter-jump" type="button" data-analytics="view_filters"  aria-controls="view-controls" aria-expanded={filtersOpen}
@@ -942,16 +992,15 @@ function App({ openCookies, rememberLanguage, cookieNoticeOpen }) {
         </div>
       </div>
       <div className="map-topic-strip">
-        <nav className="topic-nav map-topic-nav" aria-label={t('Topics')}>
+        <HorizontalScroll as="nav" className="topic-nav map-topic-nav" label={t('Topics')}>
           <button type="button" data-analytics="topic_filter" aria-pressed={!topic} onClick={() => changeTopic('')}>{t('All topics')}</button>
           {(data?.topics ?? DEFAULT_TOPICS).map(value => <button type="button" key={value} data-analytics="topic_filter" aria-pressed={topic === value}
             onClick={() => changeTopic(value)}>{t(value)}</button>)}
-        </nav>
+        </HorizontalScroll>
       </div>
       {isHashtagMode && <PublicHashtags {...hashtagFeed} hours={hours} region={hashtagRegion}
-        onRegion={value => chooseHashtag(selectedHashtag || hashtagFeed.data?.selected?.id || '', value)}
+        onRegion={value => chooseHashtag(selectedHashtag, value)}
         onTag={value => chooseHashtag(value)}/>}
-      {(!isHashtagMode || scope) && <>
       {discoveryMode === 'trends' && <div className="panel discovery-panel trend-mode">
         {!demo ? <RegionalTrends rows={data?.regional_trends ?? []}
           region={region} selected={trend} selectedRegion={trendRegion || region}
@@ -1005,14 +1054,17 @@ function App({ openCookies, rememberLanguage, cookieNoticeOpen }) {
             selectedLocation={selectedLocation} selected={mapSelection ?? selected?.id} onSelect={selectDiscoveryMarker}/>
         </section>
         <div ref={detail} className="event-column">
-          <EventDetail key={selected?.id} event={selected} person={isHashtagMode ? '' : person} query={filters} revision={revision}
+          {isHashtagMode && !scope ? <aside className="panel event-detail empty-detail">
+            <span className="empty-icon"><Icon name="seal" size={23}/></span>
+            <h2>{t('Linked headlines')}</h2>
+            <p>{t('Choose a hashtag from the list or map.')}</p>
+          </aside> : <EventDetail key={selected?.id} event={selected} person={isHashtagMode ? '' : person} query={filters} revision={revision}
             simulation={simulation || demo} missing={Boolean(linkedEvent && snapshot && !selected)}
-            loading={fetching} selectTrend={selectTrend} selectTag={selectTag}/>
+            loading={fetching} selectTrend={selectTrend} selectTag={selectTag}/>}
         </div>
       </div>
-      <EventList filters={filters} selected={selected?.id} onSelect={select} searching={searching}
-        waitingForSearch={waitingForSearch} revision={revision} tag={tag} selectTag={selectTag}/>
-      </>}
+      {(!isHashtagMode || scope) && <EventList filters={filters} selected={selected?.id} onSelect={select} searching={searching}
+        waitingForSearch={waitingForSearch} revision={revision} tag={tag} selectTag={selectTag}/>}
     </main>
     <footer className="workspace-footer">
       <div className="footer-heading">
