@@ -17,8 +17,9 @@ import psycopg
 
 from .analytics import CONSENT_COOKIE, MAX_BODY, VISITOR_COOKIE, count_browser, initialize_lifetime, record, traffic_summary
 from .demo import seed
+from .hosted_analytics import open_hosted_analytics
 from .keywords import REGIONS, key as keyword_key
-from .neon_store import open_public_data, publish, publish_loop
+from .neon_store import PublicationUnavailable, open_public_data, publish, publish_loop
 from .polling import poll_loop, run_once
 from .public_reactions import REAL_PLATFORMS
 from .seo import event_indexable, page_html, public_origin, sitemap
@@ -33,9 +34,16 @@ EVENT_ROUTE = re.compile(r"/events/([a-z0-9-]{1,80})/?")
 
 
 def handler_for(path, mode, allow_simulation=False, neon_url=None):
-    require_detailed = mode == "live" and bool(os.environ.get("OPENAI_API_KEY"))
+    hosted = path is None
+    require_detailed = mode == "live" and (bool(os.environ.get("OPENAI_API_KEY"))
+                                           or os.environ.get("ICARUS_DETAILED_REACTIONS") == "1")
     configured_origin = public_origin(os.environ.get("PPI_PUBLIC_URL"))
+    if hosted and not configured_origin and os.environ.get("VERCEL_ENV") == "production":
+        configured_origin = public_origin("https://" + os.environ.get("VERCEL_PROJECT_PRODUCTION_URL", ""))
     indexing = mode == "live" and configured_origin is not None
+
+    def analytics_db(local_path, *, read=False):
+        return open_hosted_analytics(neon_url, read=read) if hosted else database(local_path)
 
     class Handler(SimpleHTTPRequestHandler):
         def __init__(self, *args, **kwargs):
@@ -57,6 +65,8 @@ def handler_for(path, mode, allow_simulation=False, neon_url=None):
                         break
             self.send_header("Content-Length", str(len(body)))
             self.send_header("Cache-Control", "no-store")
+            if hosted and self.command == "GET" and status == HTTPStatus.OK and getattr(self, "data_source", None) == "neon":
+                self.send_header("Vercel-CDN-Cache-Control", "max-age=10, stale-while-revalidate=20")
             self.end_headers()
             try:
                 self.wfile.write(body)
@@ -76,7 +86,10 @@ def handler_for(path, mode, allow_simulation=False, neon_url=None):
                     pass
 
         def public_document(self, path_info, head_only=False):
-            origin = configured_origin or f"http://127.0.0.1:{self.server.server_port}"
+            origin = configured_origin
+            if not origin:
+                origin = (public_origin("https://" + self.headers.get("Host", "")) if hosted
+                          else f"http://127.0.0.1:{self.server.server_port}")
             if path_info == "/robots.txt":
                 lines = ["User-agent: *", "Disallow: /api/"]
                 if indexing:
@@ -113,19 +126,41 @@ def handler_for(path, mode, allow_simulation=False, neon_url=None):
             try:
                 template = (Path(self.directory) / "index.html").read_text(encoding="utf-8")
             except FileNotFoundError:
-                self.send_error(HTTPStatus.NOT_FOUND)
-                return True
+                if not hosted:
+                    self.send_error(HTTPStatus.NOT_FOUND)
+                    return True
+                template = (ROOT / "frontend" / "index.html").read_text(encoding="utf-8")
+                template = template.replace('/src/main.jsx', '/assets/icarus.js').replace(
+                    '</head>', '<link rel="stylesheet" href="/assets/icarus.css">\n</head>', 1)
             canonical_origin = origin if status == HTTPStatus.OK else None
             body = page_html(template, canonical_origin, path_info, event=event, indexable=indexable)
             self.document(body, "text/html", status, head_only)
             return True
 
+        def request_url(self):
+            url = urlsplit(self.path)
+            query = parse_qs(url.query)
+            if hosted and url.path in {"/api/index", "/api/index.py"} and "__icarus_route" in query:
+                url = url._replace(path=query.pop("__icarus_route")[0])
+            return url, query
+
         def do_HEAD(self):
-            if not self.public_document(urlsplit(self.path).path, head_only=True):
-                super().do_HEAD()
+            url, _ = self.request_url()
+            try:
+                if not self.public_document(url.path, head_only=True):
+                    super().do_HEAD()
+            except (psycopg.Error, PublicationUnavailable):
+                self.send_error(HTTPStatus.SERVICE_UNAVAILABLE)
 
         def do_GET(self):
-            url = urlsplit(self.path)
+            try:
+                self.get()
+            except (psycopg.Error, PublicationUnavailable) as error:
+                logging.warning("Published data query failed (%s).", type(error).__name__)
+                self.respond({"error": "The published data is temporarily unavailable."}, HTTPStatus.SERVICE_UNAVAILABLE)
+
+        def get(self):
+            url, query = self.request_url()
             if self.public_document(url.path):
                 return
             if not url.path.startswith("/api/"):
@@ -136,7 +171,6 @@ def handler_for(path, mode, allow_simulation=False, neon_url=None):
                     return
                 super().do_GET()
                 return
-            query = parse_qs(url.query)
             if url.path == "/api/title-translations":
                 language = query.get("lang", ["en"])[0]
                 ids = query.get("id", [])
@@ -145,13 +179,10 @@ def handler_for(path, mode, allow_simulation=False, neon_url=None):
                         or any(not re.fullmatch(r"[a-z0-9-]{1,80}", event_id) for event_id in ids)):
                     self.respond({"error": "Invalid headline translation request."}, HTTPStatus.BAD_REQUEST)
                     return
-                self.respond(translate_titles(path, language, ids, reports))
+                self.respond({"translations": {}, "status": "unavailable"} if hosted else
+                             translate_titles(path, language, ids, reports))
                 return
-            try:
-                self.read_dashboard(url, query)
-            except psycopg.Error as error:
-                logging.warning("Neon query failed (%s, %s).", type(error).__name__, error.sqlstate)
-                self.respond({"error": "The published data is temporarily unavailable."}, HTTPStatus.SERVICE_UNAVAILABLE)
+            self.read_dashboard(url, query)
 
         def read_dashboard(self, url, query):
             hours = query.get("hours", ["24"])[0]
@@ -212,7 +243,7 @@ def handler_for(path, mode, allow_simulation=False, neon_url=None):
                     if paginate:
                         self.respond(paginate(data["events"]) if simulate else data)
                         return
-                    with database(path) as local:
+                    with analytics_db(path, read=True) as local:
                         visitors = traffic_summary(local)
                     data.update(simulation_available=allow_simulation, reaction_mode=reaction_mode, topics=TOPICS,
                                 trend_regions=REGIONS | {row["region"]: REGIONS.get(row["region"], row["region"])
@@ -241,7 +272,8 @@ def handler_for(path, mode, allow_simulation=False, neon_url=None):
                     self.respond({"error": "Endpoint not found."}, HTTPStatus.NOT_FOUND)
 
         def do_POST(self):
-            endpoint = urlsplit(self.path).path
+            url, _ = self.request_url()
+            endpoint = url.path
             if endpoint not in {"/api/analytics", "/api/analytics/visitor"}:
                 self.respond({"error": "Endpoint not found."}, HTTPStatus.NOT_FOUND)
                 return
@@ -260,15 +292,21 @@ def handler_for(path, mode, allow_simulation=False, neon_url=None):
                     return
                 length = int(self.headers.get("Content-Length", "0"))
                 if count_only and length == 0:
-                    accepted = count_browser(path, visitor.value)
+                    accepted = count_browser(path, visitor.value, open_db=analytics_db)
                 else:
                     if not 0 < length <= MAX_BODY or self.headers.get_content_type() != "application/json":
                         raise ValueError("Invalid analytics body.")
-                    self.connection.settimeout(5)
+                    if not hosted:
+                        self.connection.settimeout(5)
                     payload = json.loads(self.rfile.read(length))
                     if count_only and not isinstance(payload, dict):
                         raise ValueError("Invalid browser preferences.")
-                    accepted = count_browser(path, visitor.value, payload) if count_only else record(path, visitor.value, payload)
+                    accepted = (count_browser(path, visitor.value, payload, open_db=analytics_db) if count_only
+                                else record(path, visitor.value, payload, open_db=analytics_db))
+            except psycopg.Error as error:
+                logging.warning("Hosted analytics unavailable (%s).", type(error).__name__)
+                self.send_error(HTTPStatus.SERVICE_UNAVAILABLE)
+                return
             except (CookieError, ValueError, OSError):
                 accepted = False
             if not accepted:

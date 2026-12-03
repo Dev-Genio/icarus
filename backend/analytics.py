@@ -60,7 +60,7 @@ def remember_browser(db, visitor, clock):
     """, (visitor, clock.date().isoformat(), stamp(clock)))
     row = db.execute("SELECT registers FROM analytics_lifetime WHERE singleton=1").fetchone()
     if row:
-        registers = bytearray(row[0])
+        registers = bytearray(row["registers"])
         if add_browser(registers, visitor):
             db.execute("UPDATE analytics_lifetime SET registers=? WHERE singleton=1", (bytes(registers),))
     else:
@@ -82,8 +82,8 @@ def add_browser(registers, browser_id):
 def seed_lifetime(db):
     registers = bytearray(REGISTER_COUNT)
     for row in db.execute("SELECT browser_id FROM analytics_browser_counts UNION SELECT visitor_id FROM analytics_visits"):
-        add_browser(registers, row[0])
-    db.execute("INSERT OR IGNORE INTO analytics_lifetime VALUES (1, ?)", (bytes(registers),))
+        add_browser(registers, row["browser_id"])
+    db.execute("INSERT INTO analytics_lifetime VALUES (1, ?) ON CONFLICT DO NOTHING", (bytes(registers),))
 
 
 def initialize_lifetime(path):
@@ -97,15 +97,15 @@ def traffic_summary(db):
     clock = now().astimezone(COUNT_TIMEZONE)
     midnight = stamp(clock.replace(hour=0, minute=0, second=0, microsecond=0).astimezone(UTC))
     today = db.execute("""
-        SELECT count(*) FROM (
+        SELECT count(*) AS total FROM (
             SELECT browser_id FROM analytics_browser_counts WHERE last_seen>=?
             UNION SELECT visitor_id FROM analytics_visits WHERE last_seen>=?
-        )
-    """, (midnight, midnight)).fetchone()[0]
+        ) AS active_browsers
+    """, (midnight, midnight)).fetchone()["total"]
     row = db.execute("SELECT registers FROM analytics_lifetime WHERE singleton=1").fetchone()
     if not row:
         return {"today": today, "lifetime": today}
-    registers = row[0]
+    registers = bytes(row["registers"])
     empty = registers.count(0)
     estimate = 0.7213 / (1 + 1.079 / REGISTER_COUNT) * REGISTER_COUNT**2 / sum(2.0**-value for value in registers)
     if empty and estimate <= 2.5 * REGISTER_COUNT:
@@ -113,7 +113,7 @@ def traffic_summary(db):
     return {"today": today, "lifetime": max(today, round(estimate))}
 
 
-def count_browser(path, visitor, preferences=None):
+def count_browser(path, visitor, preferences=None, *, open_db=database):
     if not ID.fullmatch(visitor):
         return False
     if preferences is not None:
@@ -124,7 +124,7 @@ def count_browser(path, visitor, preferences=None):
         if language not in LANGUAGES or (language == "en" and "timezone" in preferences) or (language != "en" and not timezone):
             return False
     clock = now()
-    with database(path) as db:
+    with open_db(path) as db:
         purge(db, clock)
         remember_browser(db, visitor, clock)
         if preferences is not None:
@@ -139,7 +139,7 @@ def count_browser(path, visitor, preferences=None):
     return True
 
 
-def record(path, visitor, payload):
+def record(path, visitor, payload, *, open_db=database):
     if not ID.fullmatch(visitor) or not isinstance(payload, dict):
         return False
     visit = label(payload, "visit", ID, 32)
@@ -157,24 +157,26 @@ def record(path, visitor, payload):
     device = device if device in ("compact", "wide") else ""
     clock = now()
     timestamp = stamp(clock)
-    with database(path) as db:
-        db.execute("BEGIN IMMEDIATE")
+    with open_db(path) as db:
+        if not getattr(db, "postgres", False):
+            db.execute("BEGIN IMMEDIATE")
+        greatest = "greatest" if getattr(db, "postgres", False) else "max"
         purge(db, clock)
         page_owner = db.execute("SELECT visit_id FROM analytics_pages WHERE id=?", (page,)).fetchone()
-        if page_owner and page_owner[0] != visit:
+        if page_owner and page_owner["visit_id"] != visit:
             return False
-        db.execute("INSERT OR IGNORE INTO analytics_visits VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        db.execute("INSERT INTO analytics_visits VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING",
                    (visit, visitor, timestamp, timestamp, language, timezone, device,
                     referrer_origin(payload.get("referrer"))))
         if not db.execute("SELECT 1 FROM analytics_visits WHERE id=? AND visitor_id=?", (visit, visitor)).fetchone():
             return False
         remember_browser(db, visitor, clock)
-        db.execute("INSERT OR IGNORE INTO analytics_pages VALUES (?, ?, 0)", (page, visit))
+        db.execute("INSERT INTO analytics_pages VALUES (?, ?, 0) ON CONFLICT DO NOTHING", (page, visit))
         db.execute("UPDATE analytics_visits SET last_seen=? WHERE id=?", (timestamp, visit))
-        db.execute("UPDATE analytics_pages SET visible_seconds=max(visible_seconds,?) WHERE id=?", (seconds, page))
-        db.executemany("""
+        db.execute(f"UPDATE analytics_pages SET visible_seconds={greatest}(visible_seconds,?) WHERE id=?", (seconds, page))
+        db.executemany(f"""
             INSERT INTO analytics_clicks VALUES (?, ?, ?)
-            ON CONFLICT(page_id,action) DO UPDATE SET count=max(count,excluded.count)
+            ON CONFLICT(page_id,action) DO UPDATE SET count={greatest}(analytics_clicks.count,excluded.count)
         """, ((page, action, count) for action, count in clicks.items()))
     return True
 

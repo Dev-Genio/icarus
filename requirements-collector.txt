@@ -1,0 +1,4 @@
+-r requirements.txt
+playwright>=1.51,<2
+openai-whisper>=20250625
+vaderSentiment==3.3.2

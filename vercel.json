@@ -1,0 +1,32 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "framework": null,
+  "installCommand": "npm --prefix frontend ci",
+  "buildCommand": "npm --prefix frontend run build:vercel",
+  "outputDirectory": "frontend/dist",
+  "regions": ["iad1"],
+  "functions": {
+    "api/index.py": {
+      "maxDuration": 30,
+      "includeFiles": "{backend/**,frontend/index.html}",
+      "excludeFiles": "{data/**,frontend/node_modules/**,frontend/dist/**,frontend/src/**,.venv/**}"
+    }
+  },
+  "headers": [
+    { "source": "/assets/icarus.js", "headers": [{ "key": "Cache-Control", "value": "public, max-age=0, must-revalidate" }] },
+    { "source": "/assets/icarus.css", "headers": [{ "key": "Cache-Control", "value": "public, max-age=0, must-revalidate" }] }
+  ],
+  "rewrites": [
+    { "source": "/", "destination": "/api/index?__icarus_route=/" },
+    { "source": "/privacy", "destination": "/api/index?__icarus_route=/privacy" },
+    { "source": "/events/:id", "destination": "/api/index?__icarus_route=/events/:id" },
+    { "source": "/robots.txt", "destination": "/api/index?__icarus_route=/robots.txt" },
+    { "source": "/sitemap.xml", "destination": "/api/index?__icarus_route=/sitemap.xml" },
+    { "source": "/api/dashboard", "destination": "/api/index?__icarus_route=/api/dashboard" },
+    { "source": "/api/stories", "destination": "/api/index?__icarus_route=/api/stories" },
+    { "source": "/api/title-translations", "destination": "/api/index?__icarus_route=/api/title-translations" },
+    { "source": "/api/events/:id/reactions", "destination": "/api/index?__icarus_route=/api/events/:id/reactions" },
+    { "source": "/api/analytics", "destination": "/api/index?__icarus_route=/api/analytics" },
+    { "source": "/api/analytics/visitor", "destination": "/api/index?__icarus_route=/api/analytics/visitor" }
+  ]
+}

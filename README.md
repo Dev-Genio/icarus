@@ -37,7 +37,7 @@ Use `python3 -m backend.server --demo` for fictional scenarios and reactions wit
 
 ## Public reactions and simulation
 
-Install `vaderSentiment` (included in `requirements.txt`) to collect real public reactions without a model server. Icarus gets public replies from Bluesky, Hacker News, Lemmy and Beehaw, PieFed, Mastodon, and Lobsters, plus linked discussion posts from Bogleheads and the public TradingQ&A, Privacy Guides, Ubuntu, Mozilla, and OpenStreetMap Discourse feeds. Additional Lemmy communities cover Canada and New Zealand. It connects discussions to news through the original article URL or a linked report. Federated duplicates are counted once per event. Each post links back to its source. VADER scores the tone of the text, and person categories remain unknown unless the post explicitly states a recognized role. Coverage depends on available article matches. Individually verified Reddit and X posts can appear as a **Curated sample**, with a paraphrase, manual sentiment label, and the available publication date. Authenticated search remains available. For public permalinks, Icarus can read X posts through the official oEmbed endpoint and verify Reddit discussion links through Reddit Embeds. It discovers links in publisher pages during Playwright enrichment. X posts can become reactions after the model checks that they discuss the event. Reddit embeds that expose no dated comment body remain under **Sources → Public discussions**. Reddit ended its public RSS feeds on November 13, 2026.
+Install `vaderSentiment` (included in `requirements-collector.txt`) to collect real public reactions without a model server. Icarus gets public replies from Bluesky, Hacker News, Lemmy and Beehaw, PieFed, Mastodon, and Lobsters, plus linked discussion posts from Bogleheads and the public TradingQ&A, Privacy Guides, Ubuntu, Mozilla, and OpenStreetMap Discourse feeds. Additional Lemmy communities cover Canada and New Zealand. It connects discussions to news through the original article URL or a linked report. Federated duplicates are counted once per event. Each post links back to its source. VADER scores the tone of the text, and person categories remain unknown unless the post explicitly states a recognized role. Coverage depends on available article matches. Individually verified Reddit and X posts can appear as a **Curated sample**, with a paraphrase, manual sentiment label, and the available publication date. Authenticated search remains available. For public permalinks, Icarus can read X posts through the official oEmbed endpoint and verify Reddit discussion links through Reddit Embeds. It discovers links in publisher pages during Playwright enrichment. X posts can become reactions after the model checks that they discuss the event. Reddit embeds that expose no dated comment body remain under **Sources → Public discussions**. Reddit ended its public RSS feeds on November 13, 2026.
 
 ```sh
 python -m pip install vaderSentiment==3.3.2
@@ -63,7 +63,7 @@ Python 3.11 is recommended for the live dependencies. Install FFmpeg for stream 
 ```sh
 python3.11 -m venv .venv
 source .venv/bin/activate
-python -m pip install -r requirements.txt
+python -m pip install -r requirements-collector.txt
 python -m playwright install chromium
 cp .env.example .env
 ```
@@ -87,6 +87,12 @@ Live mode publishes again about once a minute. Each publication replaces the pre
 Run only one installation as the publisher for a given Neon database.
 
 Run `python -m backend.server --live --read-only` with the same hosted database to serve the dashboard without running collection jobs. The dashboard, stories, search, linked event pages, and public reactions use the published data. SQLite remains the collector's working store and also holds visitor analytics on the server that receives them. The publication excludes credentials, raw model inputs, and visitor identifiers.
+
+### Vercel
+
+Deploy the repository root. Vercel builds the static dashboard from `frontend` and runs the routes in `api/index.py` as a Python Function. The collector keeps running separately with its existing SQLite database and Neon publisher.
+
+Provision a restricted connection with `python -m backend.hosted_analytics /path/to/private-credential-file` using the Neon owner connection as `DATABASE_URL`. Set the resulting connection string as `ICARUS_DATABASE_URL` in Vercel's server-side environment. This role reads published events and writes consented analytics for the hosted site. Existing local analytics stay in SQLite. Set `ICARUS_DETAILED_REACTIONS=1` if the collector uses Decisions, so the hosted site keeps the same review threshold without needing the OpenAI key.
 
 - **Search and article extraction.** Set `BRAVE_API_KEY` to supplement publisher feeds with Brave News Search. When Qwen is connected, Playwright reads accessible article text for event enrichment. The collector uses feed or search descriptions when article text is unavailable. Set `PPI_PLAYWRIGHT=0` to use descriptions only.
 - **Reddit and X.** Supply a valid Reddit OAuth token with read access and an X bearer token with recent-search access. The collector samples Reddit discussions and public X posts for each recent event. Brave Web Search also helps discover Reddit discussions. Replace the Reddit token when it expires.

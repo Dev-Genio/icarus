@@ -55,6 +55,14 @@ class PublishedDatabase:
             return None
         return self.db.execute(statement.replace("?", "%s"), params)
 
+    def executemany(self, statement, params):
+        with self.db.cursor() as cursor:
+            cursor.executemany(statement.replace("?", "%s"), params)
+
+
+class PublicationUnavailable(Exception):
+    pass
+
 
 @contextmanager
 def open_public_data(path, url=None):
@@ -68,7 +76,12 @@ def open_public_data(path, url=None):
                     publication = PublishedDatabase(db, row["as_of"])
             except (psycopg.OperationalError, psycopg.errors.UndefinedTable) as error:
                 logging.warning("Neon data unavailable (%s); using local data.", type(error).__name__)
-        yield publication if publication is not None else stack.enter_context(database(path))
+        if publication is not None:
+            yield publication
+        elif path is not None:
+            yield stack.enter_context(database(path))
+        else:
+            raise PublicationUnavailable("No published Icarus data is available.")
 
 
 def initialize_publication(db):
