@@ -629,17 +629,20 @@ function LinkedHeadlines({stories}) {
               <small>{story.publisher}</small>
             </span>
             <span className="trend-headline-meta">
-              <span>{number.format(story.total)} {t('reactions')}</span>
+              <span>{number.format(story.total)} {t(story.storyTotalPending ? 'hashtag matches' : 'reactions')}</span>
               <span className="trend-expand" aria-hidden="true">{expanded ? '−' : '+'}</span>
             </span>
           </button>
           <div id={breakdownId} className="trend-headline-breakdown" hidden={!expanded}>
             {expanded && <>
-              {story.total > 0 ? <ReactionSummary counts={story.counts} emotions={story.emotions} total={story.total} pending={story.pending}/>
-                : <p className="small-empty">{t('No collected public reactions match these filters.')}</p>}
+              {story.storyTotalPending ? <p className="small-empty">{t('Full story breakdown is unavailable.')}</p>
+                : story.total > 0 ? <>
+                  {story.hashtagTotal != null && <p className="hashtag-story-scope">{t('All reactions to this story')} · {t('{n} hashtag matches', {n: number.format(story.hashtagTotal)})}</p>}
+                  <ReactionSummary counts={story.counts} emotions={story.emotions} total={story.total} pending={story.pending}/>
+                </> : <p className="small-empty">{t('No collected public reactions match these filters.')}</p>}
               {!!story.reactions?.length && <section className="linked-story-reactions">
                 <div className="breakdown-title"><h4>{t('Matching posts and comments')}</h4>
-                  {story.reactions.length < story.total && <span>{t('Latest {n}', {n: number.format(story.reactions.length)})}</span>}
+                  {story.reactions.length < (story.hashtagTotal ?? story.total) && <span>{t('Latest {n}', {n: number.format(story.reactions.length)})}</span>}
                 </div>
                 <ul className="report-list">
                   {story.reactions.map((row, index) => {
@@ -664,8 +667,15 @@ function LinkedHeadlines({stories}) {
   </section>;
 }
 
-function PublicHashtags({data, loading, error, hours, region, onRegion, onTag}) {
+function PublicHashtags({data, loading, error, hours, region, onRegion, onTag, events, loadingStories}) {
   const {t} = useLanguage();
+  const storyById = new Map((events ?? []).map(story => [story.id, story]));
+  const linkedHeadlines = (data?.linked_stories ?? []).map(link => {
+    const story = storyById.get(link.id);
+    return story
+      ? {...story, hashtagTotal: link.total, reactions: link.reactions}
+      : {...link, hashtagTotal: link.total, storyTotalPending: true};
+  });
   return <section className="panel discovery-panel public-hashtags" aria-labelledby="hashtag-mode-heading">
     <DiscoveryPanelHeader id="hashtag-mode-heading" icon="seal" title={t('Hash Tags')}
       detail={`${t('Public reactions')} · ${t(RANGE_LABELS[hours])}`}/>
@@ -686,7 +696,8 @@ function PublicHashtags({data, loading, error, hours, region, onRegion, onTag}) 
         <p className="small-empty">{t('Regions describe linked story locations. Emotions describe the whole reaction.')}</p>
         <ReactionSummary counts={data.sentiments} emotions={data.emotions} total={data.selected.count} pending={data.pending}/>
       </section>
-      <LinkedHeadlines key={`${region}:${data.selected.id}`} stories={data.linked_stories ?? []}/>
+      {loadingStories ? <p className="small-empty" role="status">{t('Loading linked story breakdowns…')}</p>
+        : <LinkedHeadlines key={`${region}:${data.selected.id}`} stories={linkedHeadlines}/>}
     </div>}
     {data?.sampled && <p className="small-empty">{t('Showing hashtags from the latest 10,000 reactions in this time range.')}</p>}
   </section>;
@@ -999,6 +1010,7 @@ function App({ openCookies, rememberLanguage, cookieNoticeOpen }) {
         </HorizontalScroll>
       </div>
       {isHashtagMode && <PublicHashtags {...hashtagFeed} hours={hours} region={hashtagRegion}
+        events={snapshot?.events} loadingStories={Boolean(scope && loading && !snapshot)}
         onRegion={value => chooseHashtag(selectedHashtag, value)}
         onTag={value => chooseHashtag(value)}/>}
       {discoveryMode === 'trends' && <div className="panel discovery-panel trend-mode">

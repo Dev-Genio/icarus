@@ -1219,3 +1219,4 @@ body:has(.source-dialog[open]) { overflow: hidden; }
 .story-table-rail .scroll-arrow { align-self: start; }
 .event-tab-rail { background: var(--paper); }
 .event-tab-rail .tabs > button { flex: none; }
+.hashtag-story-scope { margin: 0 0 7px; color: var(--muted); font-size: .79rem; }
