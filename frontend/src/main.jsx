@@ -431,9 +431,9 @@ function SourceDialog({ sources, mode, simulation, error, fetching, updatedAt, c
         <ul>
           {collector && <li className="collector-health">
             <div><strong>{t('Mac mini collector')}</strong>
-              <span>{collector.last_write
-                ? t('Last Neon write: {time}', { time: publicationDate.format(new Date(collector.last_write)) })
-                : t('No confirmed Neon write')}</span></div>
+              <span>{t('Last Seen: {time}', {
+                time: collector.last_write ? publicationDate.format(new Date(collector.last_write)) : '—',
+              })}</span></div>
             <span className={`source-state ${collector.state}`}>{t(COLLECTOR_STATES[collector.state])}</span>
           </li>}
           {sources.map(source => <li key={source.source}><div><strong>{source.source}</strong><span>{source.detail}</span></div>
