@@ -368,44 +368,14 @@ h1 {
   background: var(--paper);
   color: var(--link);
 }
-.section-heading h2, .trends-heading h2 {
+.section-heading h2 {
   font: 700 1.55rem/.98 var(--display);
   letter-spacing: -.018em;
 }
 .regional-trends {
   min-width: 0;
 }
-.trends-heading {
-  display: flex;
-  justify-content: space-between;
-  align-items: flex-start;
-  gap: 8px;
-  margin-bottom: 8px;
-}
-.trends-heading p, .trending-keywords small, .keyword-interest small { color: var(--muted); font-size: .8rem; }
-.trends-heading p { margin-top: 2px; }
-.trending-keywords {
-  display: flex;
-  gap: 6px;
-  padding: 2px 2px 5px;
-  overflow-x: auto;
-  scrollbar-width: thin;
-  scrollbar-color: var(--border) transparent;
-}
-.trending-keywords button {
-  flex: 0 0 auto;
-  max-width: 205px;
-  text-align: left;
-  display: grid;
-  gap: 0;
-  padding: 4px 8px;
-  border: 1px solid var(--border);
-  border-radius: 1px;
-  background: var(--paper);
-}
-.trending-keywords button > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 650; font-size: .875rem; }
-.trending-keywords button[aria-pressed=true] { color: var(--accent-text); border-color: var(--gold); background: var(--accent-hover); }
-.trending-keywords button:hover { border-color: var(--gold); }
+.keyword-interest small { color: var(--muted); font-size: .8rem; }
 .clear-trend, .keyword-interest button {
   border: 0;
   background: none;
@@ -1114,17 +1084,8 @@ body:has(.source-dialog[open]) { overflow: hidden; }
 .discovery-modes button[aria-pressed=true], .public-hashtags .topic-nav button[aria-pressed=true] {
   background: var(--active-surface); color: var(--active-text);
 }
-.trend-mode { padding: 12px 18px; margin: 10px 0; }
-.public-hashtags { padding: clamp(13px, 2.5vw, 26px); margin: 12px 0; }
-.hashtag-mode-head { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
-.hashtag-mode-head h2 { font: 700 2rem/1 var(--display); }
-.hashtag-mode-head .event-search { flex: 0 1 250px; }
 .hashtag-mode-grid { display: grid; grid-template-columns: minmax(200px, 1fr) minmax(0, 2fr); gap: 24px; margin-top: 19px; }
-.hashtag-mode-grid h3 { font: 700 1.4rem/1.15 var(--display); margin-bottom: 6px; }
 .hashtag-mode-grid .tag-reaction-list { max-height: 560px; overflow-y: auto; padding-right: 10px; }
-@media (max-width: 660px) { .hashtag-mode-grid { grid-template-columns: 1fr; } }
-.hashtag-mode-controls { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
-.hashtag-mode-controls .event-search { min-width: min(230px, 100%); }
 .marker.discovery-marker { --marker: var(--gold); }
 .marker.discovery-marker .marker-core { fill: var(--gold); }
 .marker.discovery-marker .marker-halo { stroke: var(--gold); }
@@ -1164,3 +1125,73 @@ body:has(.source-dialog[open]) { overflow: hidden; }
   .trend-headlines { max-height: none; overflow: visible; }
 }
 .discovery-reaction-summary .emotion-breakdown { margin-top: 12px; }
+
+.discovery-panel {
+  --discovery-rail: #ab88564d;
+  padding: clamp(13px, 2vw, 23px);
+  margin: 12px 0;
+}
+.discovery-panel .regional-trends { border: 0; padding: 0; min-width: 0; }
+.discovery-panel-head {
+  display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap;
+  gap: 8px 16px; margin-bottom: 11px;
+}
+.discovery-panel-head h2 { font: 700 1.55rem/1.05 var(--display); }
+.discovery-panel-head p { margin-top: 3px; color: var(--muted); font-size: .83rem; }
+.discovery-panel-head .clear-trend { margin: 0; }
+.discovery-choices {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(145px, 1fr);
+  justify-content: start;
+  overflow-x: auto;
+  gap: 7px;
+  padding: 2px 1px 8px;
+  scrollbar-width: thin;
+}
+.discovery-choices button {
+  display: grid; align-content: start; gap: 3px;
+  min-height: 61px; min-width: 0; padding: 7px 9px;
+  text-align: left; background: var(--control); border: 1px solid var(--border);
+}
+.discovery-choices button:hover, .discovery-choices button[aria-pressed=true] {
+  color: var(--accent-text); border-color: var(--gold); background: var(--accent-surface);
+}
+.discovery-choices strong { font-size: .87rem; line-height: 1.22; overflow-wrap: anywhere; }
+.discovery-choices small { color: var(--muted); font-size: .76rem; line-height: 1.2; }
+.discovery-column-heading, .discovery-panel .hashtag-mode-grid h3, .trend-stories > .breakdown-title h3 {
+  font: 700 1.38rem/1.12 var(--display);
+  margin: 0 0 7px;
+}
+.discovery-reaction-summary {
+  padding: 10px 11px;
+  background: var(--control);
+  border: 1px solid var(--discovery-rail);
+}
+.discovery-reaction-summary h4 { margin: 0; font-size: .86rem; }
+.discovery-sentiment { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; margin: 8px 0 12px; }
+.discovery-sentiment > div { display: grid; gap: 1px; padding: 5px 7px; border: 1px solid var(--discovery-rail); }
+.discovery-sentiment .sentiment-name { font-size: .75rem; }
+.discovery-sentiment strong { font-size: .95rem; line-height: 1.15; }
+.discovery-sentiment small, .discovery-emotions small { color: var(--muted); }
+.discovery-emotions { margin: 4px 0 0; padding: 0; list-style: none; }
+.discovery-emotions li {
+  display: grid; grid-template-columns: minmax(70px, 1.1fr) minmax(32px, 1.2fr) 36px 23px;
+  align-items: center; gap: 6px; min-height: 22px; font-size: .79rem; font-variant-numeric: tabular-nums;
+}
+.discovery-emotions :is(strong, small) { text-align: right; }
+.discovery-emotions progress { width: 100%; height: 6px; accent-color: var(--gold); }
+.discovery-panel .hashtag-mode-grid, .discovery-panel .trend-reaction-panel {
+  grid-template-columns: minmax(245px, .85fr) minmax(0, 1.15fr);
+  gap: clamp(12px, 2vw, 23px);
+}
+.trend-headlines { max-height: none; overflow: visible; padding-right: 0; }
+.trend-headline { gap: 8px; padding: 8px 10px; }
+.trend-headline-text strong { font-size: 1.13rem; }
+.trend-headline-meta { display: flex; flex: none; align-items: center; gap: 6px; font-size: .72rem; color: var(--muted); }
+.trend-headline-breakdown .discovery-reaction-summary { border: 0; background: transparent; padding: 0; }
+.discovery-more { padding: 5px 9px; margin-top: 8px; border: 1px solid var(--border); background: var(--control); }
+@media (max-width: 760px) {
+  .discovery-panel .hashtag-mode-grid, .discovery-panel .trend-reaction-panel { grid-template-columns: 1fr; }
+  .discovery-choices { grid-auto-columns: minmax(126px, 1fr); }
+}

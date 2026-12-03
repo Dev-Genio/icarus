@@ -135,28 +135,33 @@ function KeywordTags({ tags }) {
   return <div className="keyword-tags">{tags?.map(tag => <span key={tag}>{tag}</span>)}</div>;
 }
 
-function RegionalTrends({ regions, rows, region, selected, selectedRegion, changeRegion, selectTrend, loading, topic, hours }) {
-  const { t } = useLanguage();
-  return <section className="control-section regional-trends" aria-labelledby="regional-trends-heading" aria-busy={loading}>
-    <div className="trends-heading">
-      <div className="section-title"><span className="section-emblem"><Icon name="laurel" size={20}/></span>
-        <div><h2 id="regional-trends-heading">{topic ? `${t('Regional search trends')} · ${t(topic)}` : t(region === 'WW' ? 'Worldwide search trends' : 'Regional search trends')}</h2>
-        <p><a href={`https://trends.google.com/trending${region === 'WW' ? '' : `?geo=${encodeURIComponent(region)}`}`}
-          target="_blank" rel="noreferrer">Google Trends</a> · {t(RANGE_LABELS[hours])}</p></div></div>
-      <Filter icon="globe" label="Trend region" value={region} onChange={changeRegion}
-        options={[[ 'WW', 'Worldwide' ], ...Object.entries(regions ?? { IN: 'India' })]}/>
+function DiscoveryPanelHeader({id, icon, title, detail, action}) {
+  return <div className="discovery-panel-head">
+    <div className="section-title"><span className="section-emblem"><Icon name={icon} size={20}/></span>
+      <div><h2 id={id}>{title}</h2>{detail && <p>{detail}</p>}</div>
     </div>
-    {rows.length ? <div className="trending-keywords">
+    {action}
+  </div>;
+}
+
+function RegionalTrends({ rows, region, selected, selectedRegion, selectTrend, loading, topic, hours }) {
+  const { t } = useLanguage();
+  return <section className="regional-trends" aria-labelledby="regional-trends-heading" aria-busy={loading}>
+    <DiscoveryPanelHeader id="regional-trends-heading" icon="laurel"
+      title={topic ? `${t('Search Trends')} · ${t(topic)}` : t(region === 'WW' ? 'Worldwide search trends' : 'Regional search trends')}
+      detail={<><a href={`https://trends.google.com/trending${region === 'WW' ? '' : `?geo=${encodeURIComponent(region)}`}`}
+        target="_blank" rel="noreferrer">Google Trends</a> · {t(RANGE_LABELS[hours])}</>}
+      action={selected && <button className="clear-trend" type="button" onClick={() => selectTrend(region, '')}>{t('Clear keyword filter')}</button>}/>
+    {rows.length ? <nav className="discovery-choices" aria-label={t('Search Trends')}>
       {rows.map(row => {
         const active = selected === row.keyword && selectedRegion === row.region;
-        return <button key={`${row.region}:${row.keyword}`} type="button" aria-pressed={active} disabled={loading}
+        return <button key={`${row.region}:${row.keyword}`} type="button" aria-pressed={active}
           onClick={() => selectTrend(active ? region : row.region, active ? '' : row.keyword)}>
-          <span>{row.label}</span><small>{region === 'WW' && `${row.region_name} · `}{row.volume ? t('{n} searches', { n: row.volume }) : t('Volume unavailable')}</small>
+          <strong>{row.label}</strong><small>{region === 'WW' && `${row.region_name} · `}{row.volume ? t('{n} searches', { n: row.volume }) : t('Volume unavailable')}</small>
         </button>;
       })}
-    </div> : loading ? <p className="small-empty" role="status">{t('Loading regional trends…')}</p>
+    </nav> : loading ? <p className="small-empty" role="status">{t('Loading regional trends…')}</p>
       : <p className="small-empty">{topic ? t('No recent {topic} trends linked to news in this region.', { topic: t(topic) }) : t('No recent trends available for this region.')}</p>}
-    {selected && <button className="clear-trend" type="button" onClick={() => selectTrend(region, '')}>{t('Clear keyword filter')}</button>}
   </section>;
 }
 
@@ -529,21 +534,37 @@ function ReactionSummary({counts = {}, emotions = {}, total, pending = 0}) {
   const reviewed = Object.fromEntries(SENTIMENTS.map(label => [label, counts[label] ?? 0]));
   const scored = SENTIMENTS.reduce((sum, label) => sum + reviewed[label], 0);
   const shares = percentages(reviewed, scored);
+  const rows = Object.entries(emotions).sort(([key, count], [otherKey, otherCount]) =>
+    Number(key === 'unclear') - Number(otherKey === 'unclear') || otherCount - count || key.localeCompare(otherKey));
+  const labeled = rows.reduce((sum, [, count]) => sum + count, 0);
+  const emotionShares = percentages(emotions, labeled, rows.map(([key]) => key));
   return <div className="discovery-reaction-summary">
-    <div className="breakdown-title"><h3>{t('Reaction sentiment')}</h3>
+    <div className="breakdown-title"><h4>{t('Sentiment')}</h4>
       <span>{number.format(scored)} / {number.format(total)} {t('reviewed')}</span></div>
     <SentimentBar counts={reviewed} total={scored} pending={pending} shares={shares}/>
-    {SENTIMENTS.map(label => <div className="sentiment-row" key={label}>
-      <span className={`sentiment-name ${label}`}>{t(capitalize(label))}</span>
-      <span>{number.format(reviewed[label])}</span><strong>{scored ? `${shares[label]}%` : '—'}</strong>
-    </div>)}
-    <EmotionBreakdown counts={emotions} total={total}/>
+    <div className="discovery-sentiment">
+      {SENTIMENTS.map(label => <div key={label}>
+        <span className={`sentiment-name ${label}`}>{t(capitalize(label))}</span>
+        <strong>{scored ? `${shares[label]}%` : '—'}</strong>
+        {scored > 0 && <small>{number.format(reviewed[label])}</small>}
+      </div>)}
+    </div>
+    <div className="breakdown-title"><h4>{t('Emotions')}</h4>
+      <span>{t('{n} of {total} reactions labeled', {n: number.format(labeled), total: number.format(total)})}</span></div>
+    {rows.length ? <ul className="discovery-emotions">
+      {rows.map(([key, count]) => <li key={key}>
+        <span>{emotionLabel(key, t)}</span>
+        <progress value={count} max={labeled} aria-label={`${emotionLabel(key, t)} ${emotionShares[key]}%`}/>
+        <strong>{emotionShares[key]}%</strong><small>{number.format(count)}</small>
+      </li>)}
+    </ul> : <p className="small-empty">{t(total ? 'Emotion review pending.' : 'No reactions to analyze.')}</p>}
   </div>;
 }
 
 function TrendStories({stories}) {
   const {t} = useLanguage();
   const [openId, setOpenId] = useState(null);
+  const [visible, setVisible] = useState(5);
   const ranked = useMemo(() => [...stories].sort((a, b) => b.total - a.total), [stories]);
   const activeId = openId ?? ranked[0]?.id;
   const prefix = useId();
@@ -554,7 +575,7 @@ function TrendStories({stories}) {
     </div>
     {!stories.length && <p className="small-empty">{t('No linked headlines match the current filters.')}</p>}
     <ul className="trend-headlines">
-      {ranked.map(story => {
+      {ranked.slice(0, visible).map(story => {
         const expanded = activeId === story.id;
         const breakdownId = `${prefix}-${story.id}`;
         return <li key={story.id}>
@@ -562,9 +583,12 @@ function TrendStories({stories}) {
             onClick={() => setOpenId(expanded ? '' : story.id)}>
             <span className="trend-headline-text">
               <strong>{story.display_title ?? story.title}</strong>
-              <small>{story.publisher} · {number.format(story.total)} {t('reactions')}</small>
+              <small>{story.publisher}</small>
             </span>
-            <span className="trend-expand" aria-hidden="true">{expanded ? '−' : '+'}</span>
+            <span className="trend-headline-meta">
+              <span>{number.format(story.total)} {t('reactions')}</span>
+              <span className="trend-expand" aria-hidden="true">{expanded ? '−' : '+'}</span>
+            </span>
           </button>
           <div id={breakdownId} className="trend-headline-breakdown" hidden={!expanded}>
             {expanded && <>
@@ -576,31 +600,22 @@ function TrendStories({stories}) {
         </li>;
       })}
     </ul>
+    {visible < stories.length && <button className="discovery-more" type="button"
+      onClick={() => setVisible(count => count + 5)}>{t('Show more headlines')}</button>}
   </section>;
 }
 
-function PublicHashtags({data, loading, error, input, onInput, region, onRegion, onTag}) {
+function PublicHashtags({data, loading, error, hours, region, onRegion, onTag}) {
   const {t} = useLanguage();
-  return <section className="panel public-hashtags">
-    <div className="hashtag-mode-head">
-      <h2>{t('Hash Tags')}</h2>
-      <div className="hashtag-mode-controls">
-      <Filter icon="globe" label="Hashtag region" value={region} onChange={onRegion}
-        options={[[ '', 'All regions' ], ...[...new Set([...(data?.regions ?? []), ...(region ? [region] : [])])].map(name => [name, name])]}/>
-      <label className="event-search">
-        <Icon name="search" size={17}/>
-        <span className="visually-hidden">{t('Find a hashtag')}</span>
-        <input type="search" value={input} maxLength={64} placeholder={t('Find a hashtag')}
-          onChange={event => onInput(event.target.value)}/>
-      </label>
-      </div>
-    </div>
+  return <section className="panel discovery-panel public-hashtags" aria-labelledby="hashtag-mode-heading">
+    <DiscoveryPanelHeader id="hashtag-mode-heading" icon="seal" title={t('Hash Tags')}
+      detail={`${t('Public reactions')} · ${t(RANGE_LABELS[hours])}`}/>
     {loading && !data && <p role="status" className="small-empty">{t('Loading hashtags…')}</p>}
     {error && <p className="small-empty">{t('Hashtags could not be loaded.')}</p>}
     {data && !data.tags.length && <p className="small-empty">{t('No hashtags match this search and time range.')}</p>}
-    {data?.tags.length > 0 && <nav className="topic-nav" aria-label={t('Hash Tags')}>
+    {data?.tags.length > 0 && <nav className="discovery-choices" aria-label={t('Hash Tags')}>
       {data.tags.map(item => <button type="button" key={item.id} aria-pressed={item.id === data.selected?.id}
-        onClick={() => onTag(item.id)}>#{item.label} · {number.format(item.count)}</button>)}
+        onClick={() => onTag(item.id)}><strong>#{item.label}</strong><small>{number.format(item.count)} {t('reactions')}</small></button>)}
     </nav>}
     {data?.selected && <div className="hashtag-mode-grid">
       <section aria-label={t('Emotion breakdown')}>
@@ -897,12 +912,21 @@ function App({ openCookies, rememberLanguage, cookieNoticeOpen }) {
       </nav>
       <div className="discovery-search">
         <div className="search-tools">
-          {discoveryMode !== 'hashtags' && <label className="event-search">
+          <label className="event-search">
             <Icon name="search" size={19}/>
-            <span className="visually-hidden">{t('Search events')}</span>
-            <input type="search" value={searchInput} maxLength={160} placeholder={t('Search events')}
-              onChange={event => changeSearch(event.target.value)}/>
-          </label>}
+            <span className="visually-hidden">{t(isHashtagMode ? 'Find a hashtag' : 'Search events')}</span>
+            <input type="search" value={isHashtagMode ? hashtagInput : searchInput} maxLength={isHashtagMode ? 64 : 160}
+              placeholder={t(isHashtagMode ? 'Find a hashtag' : 'Search events')}
+              onChange={event => {
+                if (isHashtagMode) { setHashtagInput(event.target.value); chooseHashtag(''); }
+                else changeSearch(event.target.value);
+              }}/>
+          </label>
+          {discoveryMode === 'trends' && <Filter icon="globe" label="Trend region" value={region}
+            onChange={value => selectTrend(value, '')} options={[[ 'WW', 'Worldwide' ], ...Object.entries(data?.trend_regions ?? {IN: 'India'})]}/>}
+          {isHashtagMode && <Filter icon="globe" label="Hashtag region" value={hashtagRegion}
+            onChange={value => chooseHashtag(selectedHashtag || hashtagFeed.data?.selected?.id || '', value)}
+            options={[[ '', 'All regions' ], ...[...new Set([...(hashtagFeed.data?.regions ?? []), ...(hashtagRegion ? [hashtagRegion] : [])])].map(name => [name, name])]}/>}
           <Filter icon="hourglass" label="Time range" analytics="time_range" value={hours} onChange={setHours} options={TIME_RANGES}/>
           {discoveryMode !== 'hashtags' && <button className="filter-jump" type="button" data-analytics="view_filters"  aria-controls="view-controls" aria-expanded={filtersOpen}
             onClick={() => setFiltersOpen(open => !open)}>
@@ -921,19 +945,18 @@ function App({ openCookies, rememberLanguage, cookieNoticeOpen }) {
             onClick={() => changeTopic(value)}>{t(value)}</button>)}
         </nav>
       </div>
-      {isHashtagMode && <PublicHashtags {...hashtagFeed} input={hashtagInput} region={hashtagRegion}
-        onInput={value => { setHashtagInput(value); chooseHashtag(''); }}
+      {isHashtagMode && <PublicHashtags {...hashtagFeed} hours={hours} region={hashtagRegion}
         onRegion={value => chooseHashtag(selectedHashtag || hashtagFeed.data?.selected?.id || '', value)}
         onTag={value => chooseHashtag(value)}/>}
       {(!isHashtagMode || scope) && <>
-      {discoveryMode === 'trends' && <div className="panel trend-mode">
-        {!demo ? <RegionalTrends regions={data?.trend_regions} rows={data?.regional_trends ?? []}
-          region={region} selected={trend} selectedRegion={trendRegion || region} changeRegion={value => selectTrend(value, '')}
+      {discoveryMode === 'trends' && <div className="panel discovery-panel trend-mode">
+        {!demo ? <RegionalTrends rows={data?.regional_trends ?? []}
+          region={region} selected={trend} selectedRegion={trendRegion || region}
           selectTrend={selectTrend} loading={loading} topic={topic} hours={hours}/>
           : <p className="small-empty">{t('Search trends are available with live data.')}</p>}
         {trend && snapshot?.trend_reactions && <div className="trend-reaction-panel">
           <section>
-            <h3>{t('Reactions across linked stories')}</h3>
+            <h3 className="discovery-column-heading">{t('Reactions across linked stories')}</h3>
             <ReactionSummary {...snapshot.trend_reactions}/>
           </section>
           <TrendStories key={`${trendRegion || region}:${trend}`} stories={snapshot.events ?? []}/>
