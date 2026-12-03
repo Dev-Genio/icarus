@@ -181,46 +181,50 @@ def record(path, visitor, payload, *, open_db=database):
     return True
 
 
-def report(path, days):
+def analytics_report(db, days):
     clock = now()
     cutoff = stamp(clock - timedelta(days=days))
     browser_cutoff = (clock.date() - timedelta(days=days - 1)).isoformat()
-    with database(path) as db:
-        purge(db, clock)
-        totals = dict(db.execute("""
-            SELECT count(*) AS visits FROM analytics_visits WHERE started_at>=?
-        """, (cutoff,)).fetchone())
-        totals["unique_browsers"] = db.execute("""
-            SELECT count(*) FROM (
-                SELECT browser_id FROM analytics_browser_counts WHERE day>=?
-                UNION SELECT visitor_id FROM analytics_visits WHERE started_at>=?
-            )
-        """, (browser_cutoff, browser_cutoff)).fetchone()[0]
-        totals.update(dict(db.execute("""
-            SELECT count(*) AS page_loads,coalesce(sum(p.visible_seconds),0) AS visible_seconds
-            FROM analytics_pages p JOIN analytics_visits v ON v.id=p.visit_id WHERE v.started_at>=?
-        """, (cutoff,)).fetchone()))
-        totals["average_visible_seconds_per_visit"] = round(totals["visible_seconds"] / max(totals["visits"], 1))
-        totals["clicks_and_changes"] = dict(db.execute("""
-            SELECT c.action,sum(c.count) FROM analytics_clicks c
-            JOIN analytics_pages p ON p.id=c.page_id JOIN analytics_visits v ON v.id=p.visit_id
-            WHERE v.started_at>=? GROUP BY c.action ORDER BY sum(c.count) DESC
-        """, (cutoff,)))
-        dimensions = {"referrers": "referrer", "languages": "language", "timezones": "timezone", "viewport_sizes": "device"}
-        for dimension, column in dimensions.items():
-            fallback = "direct_or_unknown" if dimension == "referrers" else "unknown"
-            totals[dimension] = dict(db.execute(f"""
-                SELECT coalesce(nullif({column},''),?),count(*) FROM analytics_visits
-                WHERE started_at>=? GROUP BY {column} ORDER BY count(*) DESC
-            """, (fallback, cutoff)))
-        totals["required_only_preferences"] = {
-            dimension: dict(db.execute(f"""
-                SELECT {column},count(*) FROM analytics_browser_preferences WHERE day>=?
-                GROUP BY {column} ORDER BY count(*) DESC
-            """, (browser_cutoff,)))
-            for dimension, column in (("languages", "language"), ("timezones", "timezone"))
-        }
+    totals = dict(db.execute("""
+        SELECT count(*) AS visits FROM analytics_visits WHERE started_at>=?
+    """, (cutoff,)).fetchone())
+    totals["unique_browsers"] = db.execute("""
+        SELECT count(*) AS total FROM (
+            SELECT browser_id FROM analytics_browser_counts WHERE day>=?
+            UNION SELECT visitor_id FROM analytics_visits WHERE started_at>=?
+        ) AS active_browsers
+    """, (browser_cutoff, browser_cutoff)).fetchone()["total"]
+    totals.update(dict(db.execute("""
+        SELECT count(*) AS page_loads,coalesce(sum(p.visible_seconds),0) AS visible_seconds
+        FROM analytics_pages p JOIN analytics_visits v ON v.id=p.visit_id WHERE v.started_at>=?
+    """, (cutoff,)).fetchone()))
+    totals["average_visible_seconds_per_visit"] = round(totals["visible_seconds"] / max(totals["visits"], 1))
+    totals["clicks_and_changes"] = {row["action"]: row["total"] for row in db.execute("""
+        SELECT c.action,sum(c.count) AS total FROM analytics_clicks c
+        JOIN analytics_pages p ON p.id=c.page_id JOIN analytics_visits v ON v.id=p.visit_id
+        WHERE v.started_at>=? GROUP BY c.action ORDER BY total DESC, c.action
+    """, (cutoff,))}
+    dimensions = {"referrers": "referrer", "languages": "language", "timezones": "timezone", "viewport_sizes": "device"}
+    for dimension, column in dimensions.items():
+        fallback = "direct_or_unknown" if dimension == "referrers" else "unknown"
+        totals[dimension] = {row["label"]: row["total"] for row in db.execute(f"""
+            SELECT coalesce(nullif({column},''),?) AS label,count(*) AS total FROM analytics_visits
+            WHERE started_at>=? GROUP BY {column} ORDER BY total DESC, label
+        """, (fallback, cutoff))}
+    totals["required_only_preferences"] = {
+        dimension: {row["label"]: row["total"] for row in db.execute(f"""
+            SELECT {column} AS label,count(*) AS total FROM analytics_browser_preferences WHERE day>=?
+            GROUP BY {column} ORDER BY total DESC, label
+        """, (browser_cutoff,))}
+        for dimension, column in (("languages", "language"), ("timezones", "timezone"))
+    }
     return totals
+
+
+def report(path, days):
+    with database(path) as db:
+        purge(db, now())
+        return analytics_report(db, days)
 
 
 def main():

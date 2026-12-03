@@ -41,6 +41,7 @@ def initialize_hosted_analytics(db):
             page_id text NOT NULL REFERENCES analytics_pages(id) ON DELETE CASCADE,
             action text NOT NULL, count integer NOT NULL, PRIMARY KEY (page_id, action)
         );
+        CREATE TABLE IF NOT EXISTS stats_sessions (token_hash text PRIMARY KEY, expires_at text NOT NULL);
     """)
 
 

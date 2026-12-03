@@ -160,6 +160,7 @@ def initialize(path):
                 page_id TEXT NOT NULL REFERENCES analytics_pages(id) ON DELETE CASCADE,
                 action TEXT NOT NULL, count INTEGER NOT NULL, PRIMARY KEY(page_id, action)
             );
+            CREATE TABLE IF NOT EXISTS stats_sessions (token_hash TEXT PRIMARY KEY, expires_at TEXT NOT NULL);
         """)
         if "last_seen" not in {row["name"] for row in db.execute("PRAGMA table_info(analytics_browser_counts)")}:
             db.execute("ALTER TABLE analytics_browser_counts ADD COLUMN last_seen TEXT")

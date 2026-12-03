@@ -1,5 +1,6 @@
 import argparse
 import gzip
+import hmac
 import json
 import logging
 import os
@@ -15,6 +16,7 @@ from urllib.parse import parse_qs, unquote, urlsplit
 
 import psycopg
 
+from . import stats
 from .analytics import CONSENT_COOKIE, MAX_BODY, VISITOR_COOKIE, count_browser, initialize_lifetime, record, traffic_summary
 from .demo import seed
 from .hosted_analytics import open_hosted_analytics
@@ -26,7 +28,7 @@ from .seo import event_indexable, page_html, public_origin, sitemap
 from .topics import TOPICS
 from .translation import LANGUAGES, translate_titles
 from .simulation import PLATFORM as SIMULATED_PLATFORM, simulate_snapshot, simulated_reactions
-from .store import Person, database, event_reactions, initialize, snapshot, story_id
+from .store import Person, database, event_reactions, initialize, now, snapshot, stamp, story_id
 from .story_list import PAGE_SIZES, story_page
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -35,6 +37,9 @@ EVENT_ROUTE = re.compile(r"/events/([a-z0-9-]{1,80})/?")
 
 def handler_for(path, mode, allow_simulation=False, neon_url=None):
     hosted = path is None
+    stats_password = os.environ.get("ICARUS_STATS_PASSWORD", "")
+    if not 32 <= len(stats_password) <= 256:
+        stats_password = ""
     require_detailed = mode == "live" and (bool(os.environ.get("OPENAI_API_KEY"))
                                            or os.environ.get("ICARUS_DETAILED_REACTIONS") == "1")
     configured_origin = public_origin(os.environ.get("PPI_PUBLIC_URL"))
@@ -73,17 +78,86 @@ def handler_for(path, mode, allow_simulation=False, neon_url=None):
             except (BrokenPipeError, ConnectionResetError):
                 pass
 
-        def document(self, body, media_type, status, head_only):
+        def document(self, body, media_type, status, head_only, *, private=False):
             self.send_response(status)
             self.send_header("Content-Type", f"{media_type}; charset=utf-8")
             self.send_header("Content-Length", str(len(body)))
-            self.send_header("Cache-Control", "no-cache")
+            if private:
+                self.private_stats_headers()
+            else:
+                self.send_header("Cache-Control", "no-cache")
             self.end_headers()
             if not head_only:
                 try:
                     self.wfile.write(body)
                 except (BrokenPipeError, ConnectionResetError):
                     pass
+
+        def private_stats_headers(self):
+            self.send_header("Cache-Control", "private, no-store")
+            self.send_header("X-Robots-Tag", "noindex, nofollow")
+            self.send_header("Referrer-Policy", "no-referrer")
+            self.send_header("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; img-src 'self'; "
+                             "form-action 'self'; frame-ancestors 'none'; base-uri 'none'")
+
+        def stats_view(self, query, head_only=False):
+            status = HTTPStatus.OK
+            content = stats.login_page()
+            if not stats_password:
+                status = HTTPStatus.SERVICE_UNAVAILABLE
+                content = stats.login_page(unavailable=True)
+            elif session := stats.session_hash(stats_password, self.headers.get("Cookie", "")):
+                with analytics_db(path, read=True) as db:
+                    row = db.execute("SELECT 1 FROM stats_sessions WHERE token_hash=? AND expires_at>?",
+                                     (session, stamp(now()))).fetchone()
+                    if row and not head_only:
+                        interval = query.get("days", ["7"])[0]
+                        content = stats.dashboard(db, int(interval) if interval in stats.PERIODS else 7)
+            self.document(content.encode(), "text/html", status, head_only, private=True)
+
+        def stats_post(self, endpoint):
+            if not stats_password:
+                self.document(stats.login_page(unavailable=True).encode(), "text/html", HTTPStatus.SERVICE_UNAVAILABLE,
+                              False, private=True)
+                return
+            origin = self.headers.get("Origin")
+            try:
+                origin_url = urlsplit(origin) if origin else None
+                origin_matches = origin_url is None or (
+                    origin_url.scheme in {"https", "http"} and
+                    origin_url.netloc.lower() == self.headers.get("Host", "").lower())
+            except ValueError:
+                origin_matches = False
+            if self.headers.get("Sec-Fetch-Site") == "cross-site" or not origin_matches:
+                self.document(b"Forbidden", "text/plain", HTTPStatus.FORBIDDEN, False, private=True)
+                return
+            token = ""
+            if endpoint == "/stats/login":
+                try:
+                    length = int(self.headers.get("Content-Length", "0"))
+                    if not 0 < length <= 1024 or self.headers.get_content_type() != "application/x-www-form-urlencoded":
+                        raise ValueError("Invalid login form.")
+                    if not hosted:
+                        self.connection.settimeout(5)
+                    form = parse_qs(self.rfile.read(length).decode(), max_num_fields=2)
+                    supplied = form.get("password", [""])[0]
+                except (ValueError, OSError):
+                    supplied = ""
+                if not hmac.compare_digest(supplied.encode(), stats_password.encode()):
+                    self.document(stats.login_page(error=True).encode(), "text/html", HTTPStatus.UNAUTHORIZED,
+                                  False, private=True)
+                    return
+                with analytics_db(path) as db:
+                    token = stats.create_session(db, stats_password)
+            elif session := stats.session_hash(stats_password, self.headers.get("Cookie", "")):
+                with analytics_db(path) as db:
+                    db.execute("DELETE FROM stats_sessions WHERE token_hash=?", (session,))
+            self.send_response(HTTPStatus.SEE_OTHER)
+            self.send_header("Location", "/stats")
+            self.send_header("Set-Cookie", stats.cookie_header(token, secure=hosted))
+            self.send_header("Content-Length", "0")
+            self.private_stats_headers()
+            self.end_headers()
 
         def public_document(self, path_info, head_only=False):
             origin = configured_origin
@@ -145,12 +219,14 @@ def handler_for(path, mode, allow_simulation=False, neon_url=None):
             return url, query
 
         def do_HEAD(self):
-            url, _ = self.request_url()
+            url, query = self.request_url()
             try:
-                if not self.public_document(url.path, head_only=True):
+                if url.path.rstrip("/") == "/stats":
+                    self.stats_view(query, head_only=True)
+                elif not self.public_document(url.path, head_only=True):
                     super().do_HEAD()
             except (psycopg.Error, PublicationUnavailable):
-                self.send_error(HTTPStatus.SERVICE_UNAVAILABLE)
+                self.document(b"Service unavailable", "text/plain", HTTPStatus.SERVICE_UNAVAILABLE, True, private=True)
 
         def do_GET(self):
             try:
@@ -161,6 +237,13 @@ def handler_for(path, mode, allow_simulation=False, neon_url=None):
 
         def get(self):
             url, query = self.request_url()
+            if url.path.rstrip("/") == "/stats":
+                try:
+                    self.stats_view(query)
+                except psycopg.Error:
+                    self.document(stats.login_page(unavailable=True).encode(), "text/html", HTTPStatus.SERVICE_UNAVAILABLE,
+                                  False, private=True)
+                return
             if self.public_document(url.path):
                 return
             if not url.path.startswith("/api/"):
@@ -274,6 +357,13 @@ def handler_for(path, mode, allow_simulation=False, neon_url=None):
         def do_POST(self):
             url, _ = self.request_url()
             endpoint = url.path
+            if endpoint in {"/stats/login", "/stats/logout"}:
+                try:
+                    self.stats_post(endpoint)
+                except psycopg.Error:
+                    self.document(stats.login_page(unavailable=True).encode(), "text/html", HTTPStatus.SERVICE_UNAVAILABLE,
+                                  False, private=True)
+                return
             if endpoint not in {"/api/analytics", "/api/analytics/visitor"}:
                 self.respond({"error": "Endpoint not found."}, HTTPStatus.NOT_FOUND)
                 return
