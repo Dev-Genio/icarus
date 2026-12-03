@@ -298,11 +298,11 @@ export default function EventMap({ events, selected, focus, selectedLocation, on
       {[...markers].sort((a, b) => Number(a.event.id === selected) - Number(b.event.id === selected)).map(({ event, x, y }) => {
         const active = event.id === selected;
         return <g key={event.id} transform={`translate(${x},${y})`} className={`marker ${tone(event)} ${active ? 'current' : ''}`}
-          data-marker role="button" tabIndex={0} aria-label={`${event.title}, ${event.location}`}
+          data-marker role="button" tabIndex={0} aria-label={`${event.display_title ?? event.title}, ${event.location}`}
           aria-pressed={active} onKeyDown={key => {
             if (key.key === 'Enter' || key.key === ' ') { key.preventDefault(); openMarker(event); }
           }}>
-          <title>{event.title}</title>
+          <title>{event.display_title ?? event.title}</title>
           <circle r={13} className="hit"/>
           <circle r={active ? 12 : 8} className="marker-halo"/>
           <circle r={active ? 5.3 : 4} className="marker-core"/>

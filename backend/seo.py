@@ -94,3 +94,39 @@ def sitemap(db, origin, include_events):
     for route in urls:
         SubElement(SubElement(document, "url"), "loc").text = origin + route
     return tostring(document, encoding="utf-8", xml_declaration=True)
+
+
+def robots(origin, indexing):
+    rules = [
+        "User-agent: *",
+        "Disallow: /stats",
+        "Disallow: /api/",
+        "Allow: /api/dashboard",
+        "Allow: /api/stories",
+        "Allow: /api/events/",
+        "Allow: /api/title-translations",
+    ]
+    if indexing:
+        rules.append(f"Sitemap: {origin}/sitemap.xml")
+    return ("\n".join(rules) + "\n").encode()
+
+
+def agent_guide(origin):
+    return f"""# Icarus
+
+> Icarus collects public news and discussion and shows how people react to reported events.
+
+## Data
+
+- [RSS archive]({origin}/feed.xml) — Start here for bulk reading. Each page contains up to 50 canonical stories with headlines, summaries, publisher reports, discussion links, tags, location, and deduplicated public reactions. Follow the Atom `next` link for older stories.
+- [Story list API]({origin}/api/stories?hours=168&country=all&story_reactions=all&page_size=50&page=1) — Paginated JSON for the latest seven days. Follow the `page` and `pages` fields. Use `q` for search, `topic` for topic, and `lang` for cached headline translations.
+- [Dashboard API]({origin}/api/dashboard?hours=168) — Recent stories, sentiment and emotion counts, regional trends, source status, and the latest publication timestamp.
+- [Public sitemap]({origin}/sitemap.xml) — Canonical story pages and site navigation.
+- [Dashboard]({origin}/) — Interactive view for people.
+
+## Reading stories
+
+Use the RSS story ID or the story list's `id` in `/events/{{id}}` for the story page or `/api/events/{{id}}/reactions?hours=168&limit=60` for recent reactions in JSON.
+Use `/api/title-translations?lang=hi&id={{id}}&reports=1` for cached story and publisher headlines.
+Publisher and discussion URLs point to the original sources. Sentiment labels describe Icarus's collected reactions and should be interpreted in that context.
+""".encode()

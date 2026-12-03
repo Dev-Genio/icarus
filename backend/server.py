@@ -27,9 +27,10 @@ from .launch_alerts import save_signup, signup_email
 from .neon_store import PublicationUnavailable, open_public_data, publish, publish_loop
 from .polling import poll_loop, run_once
 from .public_reactions import REAL_PLATFORMS
-from .seo import event_indexable, page_html, public_origin, sitemap
+from .feed import rss_feed
+from .seo import agent_guide, event_indexable, page_html, public_origin, robots, sitemap
 from .topics import TOPICS
-from .translation import LANGUAGES, translate_titles
+from .translation import LANGUAGES, add_display_titles, translate_titles
 from .simulation import PLATFORM as SIMULATED_PLATFORM, simulate_snapshot, simulated_reactions
 from .store import Person, database, event_reactions, initialize, now, snapshot, stamp, story_id
 from .story_list import PAGE_SIZES, story_page
@@ -97,7 +98,7 @@ def handler_for(path, mode, allow_simulation=False, neon_url=None):
             except (BrokenPipeError, ConnectionResetError):
                 pass
 
-        def document(self, body, media_type, status, head_only, *, private=False):
+        def document(self, body, media_type, status, head_only, *, private=False, public_feed=False):
             self.send_response(status)
             self.send_header("Content-Type", f"{media_type}; charset=utf-8")
             self.send_header("Content-Length", str(len(body)))
@@ -105,6 +106,8 @@ def handler_for(path, mode, allow_simulation=False, neon_url=None):
                 self.private_stats_headers()
             else:
                 self.send_header("Cache-Control", "no-cache")
+                if public_feed and hosted and status == HTTPStatus.OK:
+                    self.send_header("Vercel-CDN-Cache-Control", "max-age=60, stale-while-revalidate=120")
             self.end_headers()
             if not head_only:
                 try:
@@ -225,16 +228,26 @@ def handler_for(path, mode, allow_simulation=False, neon_url=None):
                 return
             self.respond({"ok": True})
 
-        def public_document(self, path_info, head_only=False):
+        def public_document(self, path_info, query, head_only=False):
             origin = configured_origin
             if not origin:
                 origin = (public_origin("https://" + self.headers.get("Host", "")) if hosted
                           else f"http://127.0.0.1:{self.server.server_port}")
             if path_info == "/robots.txt":
-                lines = ["User-agent: *", "Disallow: /api/"]
-                if indexing:
-                    lines.append(f"Sitemap: {origin}/sitemap.xml")
-                self.document(("\n".join(lines) + "\n").encode(), "text/plain", HTTPStatus.OK, head_only)
+                self.document(robots(origin, indexing), "text/plain", HTTPStatus.OK, head_only)
+                return True
+            if path_info == "/llms.txt":
+                self.document(agent_guide(origin), "text/plain", HTTPStatus.OK, head_only)
+                return True
+            if path_info == "/feed.xml":
+                page = query.get("page", ["1"])[0]
+                if not re.fullmatch(r"[1-9][0-9]{0,6}", page):
+                    self.document(b"Invalid feed page.\n", "text/plain", HTTPStatus.BAD_REQUEST, head_only)
+                    return True
+                with open_public_data(path, neon_url) as db:
+                    db.execute("BEGIN")
+                    body = rss_feed(db, origin, int(page), mode == "live")
+                self.document(body, "application/rss+xml", HTTPStatus.OK, head_only, public_feed=True)
                 return True
             if path_info == "/sitemap.xml":
                 with open_public_data(path, neon_url) as db:
@@ -289,7 +302,7 @@ def handler_for(path, mode, allow_simulation=False, neon_url=None):
             try:
                 if url.path.rstrip("/") in {"/stats", stats.SIGNUPS_PATH}:
                     self.stats_view(url.path.rstrip("/"), query, head_only=True)
-                elif not self.public_document(url.path, head_only=True):
+                elif not self.public_document(url.path, query, head_only=True):
                     super().do_HEAD()
             except (psycopg.Error, PublicationUnavailable):
                 self.document(b"Service unavailable", "text/plain", HTTPStatus.SERVICE_UNAVAILABLE, True, private=True)
@@ -310,7 +323,7 @@ def handler_for(path, mode, allow_simulation=False, neon_url=None):
                     self.document(stats.login_page(unavailable=True).encode(), "text/html", HTTPStatus.SERVICE_UNAVAILABLE,
                                   False, private=True)
                 return
-            if self.public_document(url.path):
+            if self.public_document(url.path, query):
                 return
             if not url.path.startswith("/api/"):
                 static_root = Path(self.directory).resolve()
@@ -328,8 +341,9 @@ def handler_for(path, mode, allow_simulation=False, neon_url=None):
                         or any(not re.fullmatch(r"[a-z0-9-]{1,80}", event_id) for event_id in ids)):
                     self.respond({"error": "Invalid headline translation request."}, HTTPStatus.BAD_REQUEST)
                     return
-                self.respond({"translations": {}, "status": "unavailable"} if hosted else
-                             translate_titles(path, language, ids, reports))
+                with open_public_data(path, neon_url) as db:
+                    self.data_source = "neon" if getattr(db, "postgres", False) else "sqlite"
+                    self.respond(translate_titles(db, language, ids, reports))
                 return
             self.read_dashboard(url, query)
 
@@ -389,8 +403,13 @@ def handler_for(path, mode, allow_simulation=False, neon_url=None):
                         data = simulate_snapshot(data, int(hours), platform, person,
                                                  None if is_story_list else selected_id,
                                                  include_archived=bool(search or trend))
+                    if paginate and simulate:
+                        data = paginate(data["events"])
+                    language = query.get("lang", [""])[0]
+                    if language in LANGUAGES:
+                        add_display_titles(db, language, data["events"])
                     if paginate:
-                        self.respond(paginate(data["events"]) if simulate else data)
+                        self.respond(data)
                         return
                     with analytics_db(path, read=True) as local:
                         visitors = traffic_summary(local)
@@ -542,6 +561,7 @@ def run(args, mode, path):
             jobs.append((("sentiment",), 10, 120))
             jobs.append((("social",), 60, 150))
             jobs.append((("stories",), 60, 120))
+            jobs.append((("translations",), 600, 180))
             for tasks, interval, ttl in jobs:
                 worker = threading.Thread(target=poll_loop, args=(path, tasks, interval, ttl, stop))
                 worker.start()

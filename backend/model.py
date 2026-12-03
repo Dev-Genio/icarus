@@ -106,24 +106,6 @@ class Qwen:
         message = re.sub(r"^\x60{3}(?:json)?\s*|\s*\x60{3}$", "", message).strip()
         return json.loads(message)
 
-    def translate_headlines(self, headlines, language):
-        keys = [str(index) for index in range(len(headlines))]
-        result = self.generate(
-            f"Translate each headline into {language}, automatically detecting its source language. "
-            "If it is already in the target language, copy it verbatim. "
-            "Preserve names, numbers, dates, attribution, and uncertainty. "
-            "Return concise news headlines without explanations or additional facts.",
-            dict(zip(keys, headlines, strict=True)),
-            schema={
-                "type": "object", "properties": {key: {"type": "string"} for key in keys},
-                "required": keys, "additionalProperties": False,
-            }, name="headline_translations", max_tokens=650,
-        )
-        if not isinstance(result, dict) or set(result) != set(keys) or any(
-                not isinstance(value, str) or not value.strip() or len(value) > 700 for value in result.values()):
-            raise ValueError("Qwen must return one translation for each headline.")
-        return [result[key].strip() for key in keys]
-
     def news_topics(self, events):
         options = ", ".join(f"{i}={topic}" for i, topic in enumerate(TOPICS))
         ids = [str(i) for i in range(len(events))]

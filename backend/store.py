@@ -88,7 +88,7 @@ def initialize(path):
                 PRIMARY KEY(event_id,tag)
             );
             CREATE INDEX IF NOT EXISTS event_story_tags_lookup ON event_story_tags(tag);
-            CREATE TABLE IF NOT EXISTS title_translations (
+            CREATE TABLE IF NOT EXISTS nmt_title_translations (
                 language TEXT NOT NULL, original TEXT NOT NULL, translated TEXT NOT NULL,
                 PRIMARY KEY (language, original)
             );

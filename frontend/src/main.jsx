@@ -236,7 +236,7 @@ function EventDetail({ event, person, query, revision, simulation, missing, load
       <div className="detail-kicker"><span className="eyebrow">{t('SELECTED EVENT')}</span>
         <div className="event-topics">{topicsFor(event).map(topic => <span className="category" key={topic}>{t(topic)}</span>)}</div>
       </div>
-      <h2>{event.title}</h2>
+      <h2>{event.display_title ?? event.title}</h2>
       <div className="event-location"><Icon name="pin" size={15}/>{event.location || t('Location unavailable')}</div>
       <div className="event-date"><Icon name="hourglass" size={14}/><time dateTime={event.occurred_at}>
         {event.time_basis === 'first_seen' && `${t('First seen')} `}{formatDate.format(new Date(event.occurred_at))}
@@ -276,7 +276,7 @@ function EventDetail({ event, person, query, revision, simulation, missing, load
       </div>
       {event.reports?.length ? <ul className="report-list">
         {event.reports.map(report => <li key={report.url}>
-          <a data-analytics="publisher_link" href={external(report.url)} target="_blank" rel="noreferrer">{report.title}</a>
+          <a data-analytics="publisher_link" href={external(report.url)} target="_blank" rel="noreferrer">{report.display_title ?? report.title}</a>
           <span>{report.publisher} · <time dateTime={report.reported_at}>{report.time_basis === 'first_seen' && `${t('First seen')} `}{formatDate.format(new Date(report.reported_at))}</time></span>
           <KeywordTags tags={report.keywords}/>
         </li>)}
@@ -389,7 +389,7 @@ function EventList({ filters, selected, onSelect, searching, waitingForSearch, r
       <thead><tr><th scope="col">{t('Event')}</th><th scope="col">{t('Location')}</th><th scope="col" aria-sort="descending">{t('Latest coverage')}</th><th scope="col">{t('Sentiment')}</th><th scope="col">{t('Reactions')}</th></tr></thead>
       <tbody>{events.map(event => <tr className={event.id === selected ? 'selected-row' : ''} key={event.id} data-event-id={event.id}>
         <th scope="row"><button type="button" data-analytics="story_list" aria-current={event.id === selected ? 'true' : undefined} onClick={() => onSelect(event, true)}>
-          <span className={`event-dot ${tone(event)}`}/><span>{event.title}{event.report_count > 1 && <small className="story-reports">{number.format(event.report_count)} {t('reports')}</small>}</span><Icon name="chevron" size={15}/>
+          <span className={`event-dot ${tone(event)}`}/><span>{event.display_title ?? event.title}{event.report_count > 1 && <small className="story-reports">{number.format(event.report_count)} {t('reports')}</small>}</span><Icon name="chevron" size={15}/>
         </button></th>
         <td>{event.location || t('Location unavailable')}</td><td><time dateTime={event.latest_report_at || event.occurred_at}>{event.time_basis === 'first_seen' && event.latest_report_at === event.occurred_at && `${t('First seen')} `}{formatDate.format(new Date(event.latest_report_at || event.occurred_at))}</time></td><td><SentimentBar counts={event.counts} total={event.total - (event.pending || 0)} pending={event.pending}/></td>
         <td>{number.format(event.total)}</td>
@@ -468,10 +468,10 @@ function App({ openCookies, rememberLanguage, cookieNoticeOpen }) {
   const launchAlert = useRef(null);
   const mapPanel = useRef(null);
   const detail = useRef(null);
-  const filters = useMemo(() => new URLSearchParams({ hours, reactions: reactionMode,
+  const filters = useMemo(() => new URLSearchParams({ hours, reactions: reactionMode, lang: language,
     ...(platform && { platform }), ...(person && { person }),
     ...(search && { q: search }), region, ...(trend && { trend }), ...(topic && { topic }), ...(tag && { tag }),
-  }).toString(), [hours, platform, person, reactionMode, search, region, trend, topic, tag]);
+  }).toString(), [hours, platform, person, reactionMode, language, search, region, trend, topic, tag]);
   const query = useMemo(() => {
     const params = new URLSearchParams(filters);
     if (linkedEvent) params.set('event', linkedEvent);
@@ -480,8 +480,8 @@ function App({ openCookies, rememberLanguage, cookieNoticeOpen }) {
   }, [filters, linkedEvent, search, trend, tag]);
   const { data: snapshot, error, loading } = usePoll(`/api/dashboard?${query}`, revision);
   const [previousSnapshot, setPreviousSnapshot] = useState(null);
-  useEffect(() => { if (snapshot) setPreviousSnapshot(snapshot); }, [snapshot]);
-  const data = snapshot || previousSnapshot;
+  useEffect(() => { if (snapshot) setPreviousSnapshot({ language, data: snapshot }); }, [language, snapshot]);
+  const data = snapshot || (previousSnapshot?.language === language ? previousSnapshot.data : null);
   const searching = Boolean(searchInput.trim() || trend || tag);
   const waitingForSearch = searchInput.trim() !== search;
   const fetching = loading || waitingForSearch;
@@ -490,9 +490,9 @@ function App({ openCookies, rememberLanguage, cookieNoticeOpen }) {
   const events = useMemo(() => topic ? allEvents.filter(event => topicsFor(event).includes(topic)) : allEvents, [topic, allEvents]);
   const currentMarkers = useMemo(() => snapshot && !waitingForSearch ? events.filter(isMappable) : null,
     [snapshot, waitingForSearch, events]);
-  const [previousMarkers, setPreviousMarkers] = useState(EMPTY_EVENTS);
-  useEffect(() => { if (currentMarkers) setPreviousMarkers(currentMarkers); }, [currentMarkers]);
-  const mapEvents = currentMarkers ?? previousMarkers;
+  const [previousMarkers, setPreviousMarkers] = useState(null);
+  useEffect(() => { if (currentMarkers) setPreviousMarkers({ language, events: currentMarkers }); }, [language, currentMarkers]);
+  const mapEvents = currentMarkers ?? (previousMarkers?.language === language ? previousMarkers.events : EMPTY_EVENTS);
   const visibleMapEvents = mapSentiment ? mapEvents.filter(event => tone(event) === mapSentiment) : mapEvents;
   const defaultEvent = events.find(event => isMappable(event) && (!mapSentiment || tone(event) === mapSentiment))
     || events.find(event => event.total > 0) || events[0];
@@ -501,7 +501,7 @@ function App({ openCookies, rememberLanguage, cookieNoticeOpen }) {
     ? listSelection.event : null;
   const selected = events.find(event => event.id === selectedId) || selectedFromList || (linkedEvent ? undefined : defaultEvent);
   const selectedLocation = visibleMapEvents.find(event => event.id === selectedId);
-  const selectedTitle = selected?.title;
+  const selectedTitle = selected?.display_title ?? selected?.title;
   useEffect(() => {
     if (selectedId && selectedTitle) document.title = `${selectedTitle} | Icarus`;
     else if (!selectedId) document.title = 'Icarus | Global Public Reactions';

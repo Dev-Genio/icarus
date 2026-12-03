@@ -25,6 +25,7 @@ TABLES = {
     "regional_trends": ("region keyword started_at", "region keyword label started_at observed_at volume previous_volume previous_at"),
     "trend_articles": ("region keyword started_at url", "region keyword started_at url"),
     "trend_article_dates": ("url", "url"),
+    "nmt_title_translations": ("language original", "language original translated"),
     "source_state": ("source", "source state detail updated_at"),
 }
 
@@ -102,6 +103,15 @@ def initialize_publication(db):
         definitions.append(f"PRIMARY KEY ({', '.join(keys.split())})")
         db.execute(f"CREATE TABLE IF NOT EXISTS {table} ({', '.join(definitions)})")
     db.execute("""
+        DO $grant$
+        BEGIN
+            IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname='icarus_vercel') THEN
+                IF NOT has_table_privilege('icarus_vercel', 'icarus.nmt_title_translations', 'SELECT') THEN
+                    GRANT SELECT ON icarus.nmt_title_translations TO icarus_vercel;
+                END IF;
+            END IF;
+        END;
+        $grant$;
         CREATE INDEX IF NOT EXISTS events_search_idx ON events USING gin(search_document);
         CREATE INDEX IF NOT EXISTS event_reports_search_idx ON event_reports USING gin(search_document);
         CREATE INDEX IF NOT EXISTS events_time_idx ON events(occurred_at DESC, id);

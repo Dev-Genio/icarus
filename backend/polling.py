@@ -60,7 +60,8 @@ def poll_once(path, tasks, ttl, stop):
                 source_state(db, {"headlines": "Events poll", "reactions": "Reactions poll",
                                   "trends": "Regional trends poll", "analysis": "Model poll", "topics": "News topics poll",
                                   "locations": "News locations poll", "sentiment": "Sentiment review poll",
-                                  "social": "Public Reddit and X poll", "stories": "Story grouping poll"}[task], state, detail)
+                                  "social": "Public Reddit and X poll", "stories": "Story grouping poll",
+                                  "translations": "Headline translation poll"}[task], state, detail)
 
 
 def poll_loop(path, tasks, interval, ttl, stop):
@@ -84,6 +85,7 @@ def run_once(path, ttl):
     poll_once(path, ("sentiment",), 120, stop)
     poll_once(path, ("social",), 150, stop)
     poll_once(path, ("stories",), 120, stop)
+    poll_once(path, ("translations",), 180, stop)
 
 
 if __name__ == "__main__":
@@ -94,10 +96,11 @@ if __name__ == "__main__":
     from .public_social import collect_public_social
     from .sentiment import review_reactions
     from .stories import collect_stories
+    from .translation import collect_translations
     from .trends import collect_trends
 
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     task, path = sys.argv[1:]
     {"headlines": collect_headlines, "trends": collect_trends, "reactions": collect_public_reactions,
      "analysis": analyze, "topics": categorize_news, "locations": locate_news, "sentiment": review_reactions,
-     "social": collect_public_social, "stories": collect_stories}[task](path)
+     "social": collect_public_social, "stories": collect_stories, "translations": collect_translations}[task](path)
