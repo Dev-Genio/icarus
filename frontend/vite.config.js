@@ -11,7 +11,7 @@ export default defineConfig({
     name: 'icarus-production-canonical',
     transformIndexHtml(html) {
       return html.replace('<meta name="robots" content="noindex, follow" />',
-        `<meta name="robots" content="index, follow" />\n    <link rel="canonical" href="${canonical}" />`);
+        `<meta name="robots" content="index, follow" />\n    <link rel="canonical" href="${canonical}" />\n    <meta property="og:url" content="${canonical}" />`);
     },
   }] : [],
   build: vercel ? {
