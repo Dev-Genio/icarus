@@ -3,6 +3,7 @@ const alarm = "icarus-fixed-list";
 const MINUTE = 60_000;
 const BATCH_INTERVAL = 5000;
 const MAX_TABS = 5;
+const TREND_INTERVAL = 5 * MINUTE;
 const MAX_PENDING = 8;
 const BACKOFF_MINUTES = [5, 15, 45];
 const PLATFORMS = {"www.reddit.com": "reddit", "x.com": "x"};
@@ -108,11 +109,11 @@ function chooseBatch(jobs, state, visited, now) {
     const platform = platforms.find(site => !(state.nextScan[site] > now) &&
       (jobs.some(job => job.platform === site && !visited.has(job.url)) ||
        (site === "reddit" && state.threadQueue.some(job => !visited.has(job.url))) ||
-       (site === "x" && now - state.trendScan >= 15 * MINUTE)));
+       (site === "x" && now - state.trendScan >= TREND_INTERVAL)));
     if (!platform) break;
 
     let job;
-    if (platform === "x" && now - state.trendScan >= 15 * MINUTE) {
+    if (platform === "x" && now - state.trendScan >= TREND_INTERVAL) {
       state.trendScan = now;
       job = {url: "https://x.com/explore/tabs/trending", platform, explore: true};
     } else {

@@ -1123,3 +1123,9 @@ body:has(.source-dialog[open]) { overflow: hidden; }
 .hashtag-mode-grid h3 { font: 700 1.4rem/1.15 var(--display); margin-bottom: 6px; }
 .hashtag-mode-grid .tag-reaction-list { max-height: 560px; overflow-y: auto; padding-right: 10px; }
 @media (max-width: 660px) { .hashtag-mode-grid { grid-template-columns: 1fr; } }
+.hashtag-mode-controls { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.hashtag-mode-controls .event-search { min-width: min(230px, 100%); }
+.marker.discovery-marker { --marker: var(--gold); }
+.marker.discovery-marker .marker-core { fill: var(--gold); }
+.marker.discovery-marker .marker-halo { stroke: var(--gold); }
+.discovery-marker-key { padding: 4px 8px; color: var(--muted); font-size: .8rem; }

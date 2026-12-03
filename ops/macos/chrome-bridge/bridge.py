@@ -236,7 +236,7 @@ class Bridge(BaseHTTPRequestHandler):
             global last_tags
             with trend_lock:
                 now = datetime.now(UTC).timestamp()
-                if tags and (tags != last_tags[0] or now - last_tags[1] >= 900):
+                if tags and (tags != last_tags[0] or now - last_tags[1] >= 300):
                     record("chrome_hashtags", tags=tags)
                     last_tags = (tags, now)
             self.respond(200, targets(tags))

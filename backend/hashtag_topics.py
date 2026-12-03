@@ -5,18 +5,27 @@ from collections import Counter, defaultdict
 from datetime import timedelta
 
 from .hashtags import extract_hashtags
+from .news import COUNTRY_LABELS, COUNTRY_NAMES
 from .store import now, reaction_window, stamp
 
 SCAN_LIMIT = 10000
 
 
-def hashtag_topics(db, hours, query="", selected=""):
+def story_region(location):
+    if location:
+        country = COUNTRY_NAMES.get(location.rsplit(",", 1)[-1].strip().casefold())
+        if country:
+            return COUNTRY_LABELS.get(country, country)
+    return ""
+
+
+def hashtag_topics(db, hours, query="", selected="", region=""):
     postgres = getattr(db, "postgres", False)
     source = "to_jsonb(r)->>'hashtags'" if postgres else "r.source_text"
     window, params = reaction_window(hours, stamp(now() - timedelta(hours=hours)))
     rows = db.execute(f"""
         SELECT r.platform,r.source_id,r.posted_at,r.reaction,r.url,r.emotion,
-               COALESCE(s.story_id,r.event_id) AS story_id,e.title,{source} AS tag_source
+               COALESCE(s.story_id,r.event_id) AS story_id,e.title,e.location,e.lat,e.lon,{source} AS tag_source
         FROM reactions r
         LEFT JOIN event_stories s ON s.event_id=r.event_id
         JOIN events e ON e.id=COALESCE(s.story_id,r.event_id)
@@ -25,7 +34,9 @@ def hashtag_topics(db, hours, query="", selected=""):
     """, (*params, SCAN_LIMIT + 1)).fetchall()
     labels = {}
     groups = defaultdict(dict)
-    for row in rows[:SCAN_LIMIT]:
+    for raw in rows[:SCAN_LIMIT]:
+        row = dict(raw)
+        row["region"] = story_region(row["location"])
         source_text = row["tag_source"]
         tags = (json.loads(source_text) if postgres and source_text is not None
                 else extract_hashtags((None if postgres else source_text) or row["reaction"]))
@@ -35,19 +46,37 @@ def hashtag_topics(db, hours, query="", selected=""):
                 continue
             labels.setdefault(identifier, label)
             groups[identifier].setdefault((row["platform"], row["source_id"]), row)
-    ranked = sorted(groups, key=lambda tag: (-len(groups[tag]), tag))
-    if selected not in groups:
+    regions = {row["region"] for matches in groups.values() for row in matches.values() if row["region"]}
+    scoped = {tag: [row for row in matches.values() if not region or row["region"] == region]
+              for tag, matches in groups.items()}
+    ranked = sorted((tag for tag, values in scoped.items() if values), key=lambda tag: (-len(scoped[tag]), tag))
+    if selected not in ranked:
         selected = ranked[0] if ranked else ""
-    matches = list(groups.get(selected, {}).values())
+    matches = scoped.get(selected, [])
 
     def summary(tag):
-        return {"id": tag, "label": labels[tag], "count": len(groups[tag])}
+        related = Counter(row["region"] for row in scoped[tag] if row["region"])
+        return {"id": tag, "label": labels[tag], "count": len(scoped[tag]), "regions": related.most_common(4)}
+
+    markers = []
+    for tag in dict.fromkeys([*ranked[:24], *([selected] if selected else [])]):
+        located = defaultdict(list)
+        for row in scoped[tag]:
+            if row["lat"] is not None and row["lon"] is not None and row["region"]:
+                located[row["region"]].append(row)
+        for name, group in sorted(located.items(), key=lambda item: -len(item[1]))[:3]:
+            marker = group[0]
+            markers.append(dict(tag=tag, title="#" + labels[tag], region=name,
+                                lat=marker["lat"], lon=marker["lon"], count=len(group)))
 
     return {
         "tags": [summary(tag) for tag in ranked[:36]],
         "selected": summary(selected) if selected else None,
+        "regions": sorted(regions),
+        "markers": markers,
+        "story_ids": list(dict.fromkeys(row["story_id"] for row in matches))[:120],
         "emotions": dict(Counter(row["emotion"] for row in matches if row["emotion"])),
-        "reactions": [{field: row[field] for field in ("platform", "story_id", "title", "posted_at", "reaction", "url", "emotion")}
+        "reactions": [{field: row[field] for field in ("platform", "story_id", "title", "posted_at", "reaction", "url", "emotion", "region")}
                       for row in matches[:20]],
         "sampled": len(rows) > SCAN_LIMIT,
     }

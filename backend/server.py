@@ -25,6 +25,7 @@ from .hosted_analytics import open_hosted_analytics
 from .keywords import REGIONS, key as keyword_key
 from .launch_alerts import save_signup, signup_email
 from .hashtag_topics import hashtag_topics
+from .news import COUNTRY_NAMES, named_location
 from .neon_store import PublicationUnavailable, open_public_data, publish, publish_loop
 from .polling import poll_loop, run_once
 from .public_reactions import REAL_PLATFORMS
@@ -391,10 +392,11 @@ def handler_for(path, mode, allow_simulation=False, neon_url=None):
                 if url.path == "/api/hashtags":
                     text = query.get("q", [""])[0].strip().lstrip("#").casefold()
                     selected = query.get("tag", [""])[0].strip().lstrip("#").casefold()
-                    if max(len(text), len(selected)) > 64:
+                    hashtag_region = query.get("tag_region", [""])[0].strip()
+                    if max(len(text), len(selected), len(hashtag_region)) > 64:
                         self.respond({"error": "Hashtags are limited to 64 characters."}, HTTPStatus.BAD_REQUEST)
                         return
-                    self.respond(hashtag_topics(db, int(hours), text, selected))
+                    self.respond(hashtag_topics(db, int(hours), text, selected, hashtag_region))
                     return
                 if url.path in {"/api/dashboard", "/api/stories"}:
                     if max(len(search), len(trend), len(tag)) > 160 or not re.fullmatch(r"[A-Z]{2}(?:-[A-Z0-9]{1,3})?", region):
@@ -417,12 +419,18 @@ def handler_for(path, mode, allow_simulation=False, neon_url=None):
                             return
                         paginate = partial(story_page, topic=topic, country=country, reactions=story_reactions,
                                            page=int(page), page_size=int(page_size))
+                    scoped_ids = query.get("story_ids", [None])[0]
+                    story_ids = None if scoped_ids is None else list(dict.fromkeys(scoped_ids.split(",")))
+                    if story_ids is not None and (len(story_ids) > 120 or
+                            any(not re.fullmatch(r"[a-z0-9-]{1,80}", item) for item in story_ids)):
+                        self.respond({"error": "Invalid story scope."}, HTTPStatus.BAD_REQUEST)
+                        return
                     data = snapshot(db, mode, int(hours) + int(simulate),
                                     SIMULATED_PLATFORM if simulate else platform, person,
                                     None if is_story_list else selected_id, search, region,
                                     keyword_key(trend), topic, require_detailed=require_detailed, tag=tag,
                                     reacted_only=not is_story_list and coverage == "reacted" and not simulate,
-                                    trend_hours=int(hours), paginate=None if simulate else paginate)
+                                    trend_hours=int(hours), paginate=None if simulate else paginate, story_ids=story_ids)
                     if simulate:
                         data = simulate_snapshot(data, int(hours), platform, person,
                                                  None if is_story_list else selected_id,
@@ -441,6 +449,10 @@ def handler_for(path, mode, allow_simulation=False, neon_url=None):
                                 trend_regions=REGIONS | {row["region"]: REGIONS.get(row["region"], row["region"])
                                                          for row in db.execute("SELECT DISTINCT region FROM regional_trends")},
                                 visitors=visitors)
+                    country = COUNTRY_NAMES.get(REGIONS.get(region.split("-")[0], "").casefold())
+                    if country:
+                        location = REGIONS.get(region, country)
+                        data["trend_location"] = named_location(country, location) or named_location(country, "")
                     publication = db.as_of if getattr(db, "postgres", False) else None
                     if publication:
                         data["as_of"] = publication

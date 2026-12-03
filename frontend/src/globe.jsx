@@ -57,7 +57,7 @@ function placeMarkers(events, projection) {
 }
 
 export default function EventMap({ events, selected, focus, selectedLocation, onSelect,
-  sentiment, onSentimentChange, showUnrated, view, t }) {
+  sentiment, onSentimentChange, showUnrated, view, markerMode = "news", t }) {
   const [{ center, zoom: globeZoom }, setGlobeCamera] = useState(HOME_CAMERA);
   const camera = useRef(HOME_CAMERA);
   const animation = useRef(null);
@@ -259,11 +259,13 @@ export default function EventMap({ events, selected, focus, selectedLocation, on
   }
 
   return <div className="globe" ref={root}>
-    <div className="map-legend" role="group" aria-label={t('Filter map by sentiment')}>
+    {markerMode === "news" ? <div className="map-legend" role="group" aria-label={t('Filter map by sentiment')}>
       {(showUnrated ? [...MAP_SENTIMENTS, ['unrated', 'Awaiting review']] : MAP_SENTIMENTS)
         .map(([value, label]) => <button type="button" key={value} data-analytics="map_sentiment" className={value || undefined}
           aria-pressed={sentiment === value} onClick={() => onSentimentChange(value)}>{t(label)}</button>)}
-    </div>
+    </div> : <div className="map-legend discovery-marker-key">
+      <span>{t(markerMode === "trends" ? "Dots show search trends" : "Dots show hashtags by linked story region")}</span>
+    </div>}
     <svg className={`map ${flat ? 'map-flat' : 'map-globe'}${canDrag ? ' map-pannable' : ''}${dragging && canDrag ? ' dragging' : ''}`}
       viewBox={`0 0 ${width} ${height}`} tabIndex={canDrag ? 0 : undefined} role="group"
       aria-label={t(flatZoomed ? 'Event map. Use arrow keys to pan and Tab to reach event markers.' :
@@ -297,7 +299,7 @@ export default function EventMap({ events, selected, focus, selectedLocation, on
         <line className="marker-leader" key={event.id} x1={anchorX} y1={anchorY} x2={x} y2={y}/>)}
       {[...markers].sort((a, b) => Number(a.event.id === selected) - Number(b.event.id === selected)).map(({ event, x, y }) => {
         const active = event.id === selected;
-        return <g key={event.id} transform={`translate(${x},${y})`} className={`marker ${tone(event)} ${active ? 'current' : ''}`}
+        return <g key={event.id} transform={`translate(${x},${y})`} className={`marker ${markerMode === "news" ? tone(event) : "discovery-marker"} ${active ? 'current' : ''}`}
           data-marker role="button" tabIndex={0} aria-label={`${event.display_title ?? event.title}, ${event.location}`}
           aria-pressed={active} onKeyDown={key => {
             if (key.key === 'Enter' || key.key === ' ') { key.preventDefault(); openMarker(event); }
@@ -309,7 +311,7 @@ export default function EventMap({ events, selected, focus, selectedLocation, on
         </g>;
       })}
       {markers.filter(({ event }) => event.id === selected).map(({ event, x, y }) => {
-        const city = (event.location || '').split(',')[0];
+        const city = event.markerLabel || (event.location || '').split(',')[0];
         const labelWidth = Math.min(128, city.length * 7.2 + 20);
         const labelX = clamp(x + 15, 8, width - labelWidth - 8);
         return <g key={event.id} transform={`translate(${labelX},${Math.max(52, y - 28)})`} className="map-label">

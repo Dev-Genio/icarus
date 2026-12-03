@@ -268,7 +268,7 @@ EMOTION_LABEL = "COALESCE(r.emotion, expressed_emotion(COALESCE(r.source_text, r
 
 
 def snapshot(db, mode, hours, platform, person, selected_id=None, search="", region="IN", trend="", topic="",
-             require_detailed=False, tag="", reacted_only=False, trend_hours=None, paginate=None):
+             require_detailed=False, tag="", reacted_only=False, trend_hours=None, paginate=None, story_ids=None):
     db.execute("BEGIN")
     postgres = getattr(db, "postgres", False)
     emotion_label = "r.emotion" if postgres else EMOTION_LABEL
@@ -321,6 +321,12 @@ def snapshot(db, mode, hours, platform, person, selected_id=None, search="", reg
     event_scope = "e.id IN (SELECT story_id FROM selected)"
     projected_count = ""
     query_params = event_params
+    if story_ids is not None:
+        if story_ids:
+            event_scope += " AND e.id IN (" + ",".join("?" for _ in story_ids) + ")"
+            query_params = [*query_params, *story_ids]
+        else:
+            event_scope += " AND 1=0"
     if postgres and reacted_only and not trend:
         projected_count = ", (SELECT count(*) FROM selected) AS tracked_count"
         event_scope += f""" AND (e.id=? OR e.id IN (
@@ -328,7 +334,7 @@ def snapshot(db, mode, hours, platform, person, selected_id=None, search="", reg
             LEFT JOIN event_stories s ON s.event_id=r.event_id
             WHERE {time_filter} AND r.analysis_method!='excluded'
         ))"""
-        query_params = [*event_params, selected_id, *time_params]
+        query_params = [*query_params, selected_id, *time_params]
     tracked_count = None
     for row in db.execute(f"""
         WITH selected AS ({selection})

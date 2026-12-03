@@ -517,38 +517,37 @@ function initialDiscoveryMode() {
   return DISCOVERY_MODES.some(([id]) => id === mode) ? mode : 'news';
 }
 
-function PublicHashtags({hours, revision}) {
+function PublicHashtags({data, loading, error, input, onInput, region, onRegion, onTag}) {
   const {t} = useLanguage();
-  const [input, setInput] = useState('');
-  const [query, setQuery] = useState('');
-  const [tag, setTag] = useState('');
-  useEffect(() => {
-    const timer = setTimeout(() => setQuery(input.trim()), 225);
-    return () => clearTimeout(timer);
-  }, [input]);
-  const params = new URLSearchParams({hours, ...(query && {q: query}), ...(tag && {tag})});
-  const {data, loading, error} = usePoll(`/api/hashtags?${params}`, revision);
   return <section className="panel public-hashtags">
     <div className="hashtag-mode-head">
       <h2>{t('Hash Tags')}</h2>
+      <div className="hashtag-mode-controls">
+      <Filter icon="globe" label="Hashtag region" value={region} onChange={onRegion}
+        options={[[ '', 'All regions' ], ...[...new Set([...(data?.regions ?? []), ...(region ? [region] : [])])].map(name => [name, name])]}/>
       <label className="event-search">
         <Icon name="search" size={17}/>
         <span className="visually-hidden">{t('Find a hashtag')}</span>
         <input type="search" value={input} maxLength={64} placeholder={t('Find a hashtag')}
-          onChange={event => { setInput(event.target.value); setTag(''); }}/>
+          onChange={event => onInput(event.target.value)}/>
       </label>
+      </div>
     </div>
     {loading && !data && <p role="status" className="small-empty">{t('Loading hashtags…')}</p>}
     {error && <p className="small-empty">{t('Hashtags could not be loaded.')}</p>}
     {data && !data.tags.length && <p className="small-empty">{t('No hashtags match this search and time range.')}</p>}
     {data?.tags.length > 0 && <nav className="topic-nav" aria-label={t('Hash Tags')}>
       {data.tags.map(item => <button type="button" key={item.id} aria-pressed={item.id === data.selected?.id}
-        onClick={() => setTag(item.id)}>#{item.label} · {number.format(item.count)}</button>)}
+        onClick={() => onTag(item.id)}>#{item.label} · {number.format(item.count)}</button>)}
     </nav>}
     {data?.selected && <div className="hashtag-mode-grid">
       <section aria-label={t('Emotion breakdown')}>
         <h3>#{data.selected.label}</h3>
-        <p className="small-empty">{t('Emotions describe the whole reaction.')}</p>
+        {!!data.selected.regions?.length && <nav className="topic-nav" aria-label={t('Linked story regions')}>
+          {data.selected.regions.map(([name, count]) => <button type="button" key={name}
+            aria-pressed={name === region} onClick={() => onRegion(name === region ? '' : name)}>{name} · {number.format(count)}</button>)}
+        </nav>}
+        <p className="small-empty">{t('Regions describe linked story locations. Emotions describe the whole reaction.')}</p>
         <EmotionBreakdown counts={data.emotions} total={data.selected.count}/>
       </section>
       <section>
@@ -560,7 +559,7 @@ function PublicHashtags({hours, revision}) {
               <a href={eventPath(row.story_id)}>{row.title}</a>
               <p>{row.reaction}</p>
               <span>{href ? <a href={href} target="_blank" rel="noreferrer">{PLATFORM[row.platform] ?? row.platform}</a> : (PLATFORM[row.platform] ?? row.platform)}
-                {row.emotion && ` · ${emotionLabel(row.emotion, t)}`}</span>
+                {row.region && ` · ${row.region}`}{row.emotion && ` · ${emotionLabel(row.emotion, t)}`}</span>
             </li>;
           })}
         </ul>
@@ -573,6 +572,15 @@ function PublicHashtags({hours, revision}) {
 function App({ openCookies, rememberLanguage, cookieNoticeOpen }) {
   const [hours, setHours] = useState('168');
   const [discoveryMode, setDiscoveryMode] = useState(initialDiscoveryMode);
+  const [hashtagInput, setHashtagInput] = useState('');
+  const [hashtagQuery, setHashtagQuery] = useState('');
+  const [selectedHashtag, setSelectedHashtag] = useState('');
+  const [hashtagRegion, setHashtagRegion] = useState('');
+  const isHashtagMode = discoveryMode === 'hashtags';
+  useEffect(() => {
+    const timer = setTimeout(() => setHashtagQuery(hashtagInput.trim()), 225);
+    return () => clearTimeout(timer);
+  }, [hashtagInput]);
   const [darkMode, setDarkMode] = useState(() => document.documentElement.dataset.theme === 'dark');
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [mapView, setMapView] = useState('globe');
@@ -596,22 +604,27 @@ function App({ openCookies, rememberLanguage, cookieNoticeOpen }) {
   const launchAlert = useRef(null);
   const mapPanel = useRef(null);
   const detail = useRef(null);
-  const filters = useMemo(() => new URLSearchParams({ hours, reactions: reactionMode, lang: language,
-    ...(platform && { platform }), ...(person && { person }),
-    ...(search && { q: search }), region, ...(trend && { trend }), ...(topic && { topic }), ...(tag && { tag }),
-  }).toString(), [hours, platform, person, reactionMode, language, search, region, trend, topic, tag]);
+  const hashtagsParams = new URLSearchParams({hours, ...(hashtagQuery && {q: hashtagQuery}),
+    ...(selectedHashtag && {tag: selectedHashtag}), ...(hashtagRegion && {tag_region: hashtagRegion})});
+  const hashtagFeed = usePoll(isHashtagMode ? `/api/hashtags?${hashtagsParams}` : null, revision);
+  const scope = isHashtagMode ? hashtagFeed.data?.story_ids?.join(',') : '';
+  const filters = useMemo(() => new URLSearchParams({ hours, reactions: isHashtagMode ? 'real' : reactionMode, lang: language,
+    ...(!isHashtagMode && platform && { platform }), ...(!isHashtagMode && person && { person }),
+    ...(!isHashtagMode && search && { q: search }), region, ...(!isHashtagMode && trend && { trend }),
+    ...(topic && { topic }), ...(!isHashtagMode && tag && { tag }), ...(scope && {story_ids: scope}),
+  }).toString(), [hours, platform, person, reactionMode, language, search, region, trend, topic, tag, scope, isHashtagMode]);
   const query = useMemo(() => {
     const params = new URLSearchParams(filters);
     if (linkedEvent) params.set('event', linkedEvent);
     if (!search && !trend && !tag) params.set('coverage', 'reacted');
     return params.toString();
   }, [filters, linkedEvent, search, trend, tag]);
-  const { data: snapshot, error, loading } = usePoll(`/api/dashboard?${query}`, revision);
+  const { data: snapshot, error, loading } = usePoll(isHashtagMode && !scope ? null : `/api/dashboard?${query}`, revision);
   const [previousSnapshot, setPreviousSnapshot] = useState(null);
   useEffect(() => { if (snapshot) setPreviousSnapshot({ language, data: snapshot }); }, [language, snapshot]);
   const data = snapshot || (previousSnapshot?.language === language ? previousSnapshot.data : null);
-  const searching = Boolean(searchInput.trim() || trend || tag);
-  const waitingForSearch = searchInput.trim() !== search;
+  const searching = isHashtagMode || Boolean(searchInput.trim() || trend || tag);
+  const waitingForSearch = isHashtagMode ? hashtagInput.trim() !== hashtagQuery : searchInput.trim() !== search;
   const fetching = loading || waitingForSearch;
   const resultData = waitingForSearch ? null : searching ? snapshot : data;
   const allEvents = resultData?.events ?? EMPTY_EVENTS;
@@ -621,14 +634,23 @@ function App({ openCookies, rememberLanguage, cookieNoticeOpen }) {
   const [previousMarkers, setPreviousMarkers] = useState(null);
   useEffect(() => { if (currentMarkers) setPreviousMarkers({ language, events: currentMarkers }); }, [language, currentMarkers]);
   const mapEvents = currentMarkers ?? (previousMarkers?.language === language ? previousMarkers.events : EMPTY_EVENTS);
-  const visibleMapEvents = mapSentiment ? mapEvents.filter(event => tone(event) === mapSentiment) : mapEvents;
+  const hashtagMarkers = (hashtagFeed.data?.markers ?? []).map(marker => ({
+    ...marker, id: JSON.stringify([marker.tag, marker.region]), markerLabel: marker.title, location: marker.region, total: marker.count, pending: marker.count,
+  }));
+  const trendMarkers = data?.trend_location ? (data.regional_trends ?? []).slice(0, 20).map(row => ({
+    ...data.trend_location, id: row.keyword, title: row.label, markerLabel: row.label, total: 1, pending: 1,
+  })) : [];
+  const visibleMapEvents = discoveryMode === 'trends' ? trendMarkers : isHashtagMode ? hashtagMarkers :
+    mapSentiment ? mapEvents.filter(event => tone(event) === mapSentiment) : mapEvents;
+  const mapSelection = discoveryMode === 'trends' ? trend : isHashtagMode ?
+    (hashtagMarkers.find(item => item.tag === hashtagFeed.data?.selected?.id && (!hashtagRegion || item.region === hashtagRegion))?.id ?? '') : null;
   const defaultEvent = events.find(event => isMappable(event) && (!mapSentiment || tone(event) === mapSentiment))
     || events.find(event => event.total > 0) || events[0];
   const selectedId = linkedEvent ? snapshot?.selected_event_id || linkedEvent : selection;
   const selectedFromList = listSelection?.filters === filters && listSelection.event.id === selectedId
     ? listSelection.event : null;
   const selected = events.find(event => event.id === selectedId) || selectedFromList || (linkedEvent ? undefined : defaultEvent);
-  const selectedLocation = visibleMapEvents.find(event => event.id === selectedId);
+  const selectedLocation = visibleMapEvents.find(event => event.id === (mapSelection ?? selectedId));
   const selectedTitle = selected?.display_title ?? selected?.title;
   useEffect(() => {
     if (selectedId && selectedTitle) document.title = `${selectedTitle} | Icarus`;
@@ -639,6 +661,7 @@ function App({ openCookies, rememberLanguage, cookieNoticeOpen }) {
   useEffect(() => {
     function restoreRoute() {
       const id = routeEvent();
+      setDiscoveryMode(initialDiscoveryMode());
       setLinkedEvent(id);
       setSelection(id);
       setListSelection(null);
@@ -679,8 +702,8 @@ function App({ openCookies, rememberLanguage, cookieNoticeOpen }) {
     setListSelection(fromList ? { event, filters } : null);
     if (linkedEvent && linkedEvent !== event.id) setLinkedEvent(null);
     const path = eventPath(event.id);
-    if (window.location.pathname !== path) window.history.pushState(null, '', path);
-    if (visibleMapEvents.some(marker => marker.id === event.id)) setFocus({ lat: event.lat, lon: event.lon });
+    if (window.location.pathname !== path) window.history.pushState(null, '', path + (discoveryMode === 'news' ? '' : `?view=${discoveryMode}`));
+    if (mapEvents.some(marker => marker.id === event.id)) setFocus({ lat: event.lat, lon: event.lon });
     if (fromList) {
       const target = hasMapLocation(event) ? mapPanel : detail;
       target.current.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
@@ -726,12 +749,31 @@ function App({ openCookies, rememberLanguage, cookieNoticeOpen }) {
 
   function changeDiscoveryMode(value) {
     setDiscoveryMode(value);
-    if (value === 'trends') setTopic('');
+    if (value !== 'news') setTopic('');
     if (value === 'news' && trend) setTrend('');
     const url = new URL(window.location.href);
     if (value === 'news') url.searchParams.delete('view');
     else url.searchParams.set('view', value);
     window.history.replaceState(window.history.state, '', url);
+  }
+
+  function chooseHashtag(nextTag, nextRegion = hashtagRegion) {
+    setSelectedHashtag(nextTag);
+    setHashtagRegion(nextRegion);
+    setLinkedEvent(null);
+    setSelection(null);
+    setListSelection(null);
+    if (window.location.pathname !== '/') window.history.replaceState(null, '', '/?view=hashtags');
+  }
+
+  function selectDiscoveryMarker(marker) {
+    if (isHashtagMode) {
+      setFocus({lat: marker.lat, lon: marker.lon});
+      chooseHashtag(marker.tag, marker.region);
+    } else if (discoveryMode === 'trends') {
+      selectTrend(region, marker.id);
+      setFocus({lat: marker.lat, lon: marker.lon});
+    } else select(marker);
   }
 
   function toggleTheme() {
@@ -797,7 +839,11 @@ function App({ openCookies, rememberLanguage, cookieNoticeOpen }) {
           </button>
         </div>
       </div>
-      {discoveryMode === 'hashtags' ? <PublicHashtags hours={hours} revision={revision}/> : <>
+      {isHashtagMode && <PublicHashtags {...hashtagFeed} input={hashtagInput} region={hashtagRegion}
+        onInput={value => { setHashtagInput(value); chooseHashtag(''); }}
+        onRegion={value => chooseHashtag(selectedHashtag || hashtagFeed.data?.selected?.id || '', value)}
+        onTag={value => chooseHashtag(value)}/>}
+      {(!isHashtagMode || scope) && <>
       {discoveryMode === 'trends' && <div className="panel trend-mode">
         {!demo ? <RegionalTrends regions={data?.trend_regions} rows={data?.regional_trends ?? []}
           region={region} selected={trend} changeRegion={value => selectTrend(value, '')}
@@ -844,13 +890,14 @@ function App({ openCookies, rememberLanguage, cookieNoticeOpen }) {
                     {fetching ? ` · ${t('Updating…')}` : error ? ` · ${t('Connection interrupted')}` : ''}</>}
               </div>
           </div>
-          <EventMap view={mapView} t={t} events={visibleMapEvents} focus={focus || initialFocus}
-            sentiment={mapSentiment} onSentimentChange={setMapSentiment}
+          <EventMap key={discoveryMode} markerMode={discoveryMode} view={mapView} t={t} events={visibleMapEvents}
+            focus={(discoveryMode === 'trends' && data?.trend_location) || (isHashtagMode && selectedLocation) || focus || initialFocus}
+            sentiment={discoveryMode === 'news' ? mapSentiment : ''} onSentimentChange={setMapSentiment}
             showUnrated={mapSentiment === 'unrated' || mapEvents.some(event => tone(event) === 'unrated')}
-            selectedLocation={selectedLocation} selected={selected?.id} onSelect={select}/>
+            selectedLocation={selectedLocation} selected={mapSelection ?? selected?.id} onSelect={selectDiscoveryMarker}/>
         </section>
         <div ref={detail} className="event-column">
-          <EventDetail key={selected?.id} event={selected} person={person} query={filters} revision={revision}
+          <EventDetail key={selected?.id} event={selected} person={isHashtagMode ? '' : person} query={filters} revision={revision}
             simulation={simulation || demo} missing={Boolean(linkedEvent && snapshot && !selected)}
             loading={fetching} selectTrend={selectTrend} selectTag={selectTag}/>
         </div>

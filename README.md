@@ -191,7 +191,7 @@ It starts a loopback-only LaunchAgent and prints the extension folder. In Chrome
 folder. Use the Chrome profile signed in to Reddit and X.
 
 The extension checks Icarus-provided targets in batches of up to five tabs, with at least
-five seconds between batch starts. It includes relevant X trending hashtags and backs
+five seconds between batch starts. It checks X Trending every five minutes and backs
 off an affected site for five, 15, then 45 minutes on repeated visible access limits. It sends
 reactions to the local collector for Qwen review. Chrome keeps its site cookies within
 the profile. The bridge generates its own local token at install time.
