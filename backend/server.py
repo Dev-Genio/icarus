@@ -39,6 +39,7 @@ EVENT_ROUTE = re.compile(r"/events/([a-z0-9-]{1,80})/?")
 def handler_for(path, mode, allow_simulation=False, neon_url=None):
     hosted = path is None
     stats_password = os.environ.get("ICARUS_STATS_PASSWORD", "")
+    signup_reader_url = os.environ.get("ICARUS_SIGNUPS_DATABASE_URL") if hosted else None
     if not 32 <= len(stats_password) <= 256:
         stats_password = ""
     require_detailed = mode == "live" and (bool(os.environ.get("OPENAI_API_KEY"))
@@ -101,9 +102,10 @@ def handler_for(path, mode, allow_simulation=False, neon_url=None):
             self.send_header("Content-Security-Policy", "default-src 'none'; style-src 'self' 'unsafe-inline'; img-src 'self'; "
                              "form-action 'self'; frame-ancestors 'none'; base-uri 'none'")
 
-        def stats_view(self, query, head_only=False):
+        def stats_view(self, route, query, head_only=False):
+            signups = route == stats.SIGNUPS_PATH
             status = HTTPStatus.OK
-            content = stats.login_page()
+            content = stats.login_page(signups=signups)
             if not stats_password:
                 status = HTTPStatus.SERVICE_UNAVAILABLE
                 content = stats.login_page(unavailable=True)
@@ -112,8 +114,20 @@ def handler_for(path, mode, allow_simulation=False, neon_url=None):
                     row = db.execute("SELECT 1 FROM stats_sessions WHERE token_hash=? AND expires_at>?",
                                      (session, stamp(now()))).fetchone()
                     if row and not head_only:
-                        interval = query.get("days", ["7"])[0]
-                        content = stats.dashboard(db, int(interval) if interval in stats.PERIODS else 7)
+                        if signups:
+                            requested = query.get("page", ["1"])[0]
+                            page = int(requested) if re.fullmatch(r"[1-9][0-9]{0,6}", requested) else 1
+                            if hosted:
+                                if not signup_reader_url:
+                                    raise PublicationUnavailable("Missing signup reader connection.")
+                                with open_hosted_analytics(signup_reader_url, read=True) as signups_db:
+                                    content = stats.signup_list(signups_db, page)
+                            else:
+                                db.execute("BEGIN")
+                                content = stats.signup_list(db, page)
+                        else:
+                            interval = query.get("days", ["7"])[0]
+                            content = stats.dashboard(db, int(interval) if interval in stats.PERIODS else 7)
             self.document(content.encode(), "text/html", status, head_only, private=True)
 
         def stats_post(self, endpoint):
@@ -125,7 +139,9 @@ def handler_for(path, mode, allow_simulation=False, neon_url=None):
                 self.document(b"Forbidden", "text/plain", HTTPStatus.FORBIDDEN, False, private=True)
                 return
             token = ""
+            destination = "/stats"
             if endpoint == "/stats/login":
+                signups = False
                 try:
                     length = int(self.headers.get("Content-Length", "0"))
                     if not 0 < length <= 1024 or self.headers.get_content_type() != "application/x-www-form-urlencoded":
@@ -134,19 +150,22 @@ def handler_for(path, mode, allow_simulation=False, neon_url=None):
                         self.connection.settimeout(5)
                     form = parse_qs(self.rfile.read(length).decode(), max_num_fields=2)
                     supplied = form.get("password", [""])[0]
+                    signups = form.get("view") == ["signups"]
                 except (ValueError, OSError):
                     supplied = ""
                 if not hmac.compare_digest(supplied.encode(), stats_password.encode()):
-                    self.document(stats.login_page(error=True).encode(), "text/html", HTTPStatus.UNAUTHORIZED,
+                    self.document(stats.login_page(error=True, signups=signups).encode(), "text/html", HTTPStatus.UNAUTHORIZED,
                                   False, private=True)
                     return
                 with analytics_db(path) as db:
                     token = stats.create_session(db, stats_password)
+                if signups:
+                    destination = stats.SIGNUPS_PATH
             elif session := stats.session_hash(stats_password, self.headers.get("Cookie", "")):
                 with analytics_db(path) as db:
                     db.execute("DELETE FROM stats_sessions WHERE token_hash=?", (session,))
             self.send_response(HTTPStatus.SEE_OTHER)
-            self.send_header("Location", "/stats")
+            self.send_header("Location", destination)
             self.send_header("Set-Cookie", stats.cookie_header(token, secure=hosted))
             self.send_header("Content-Length", "0")
             self.private_stats_headers()
@@ -251,8 +270,8 @@ def handler_for(path, mode, allow_simulation=False, neon_url=None):
         def do_HEAD(self):
             url, query = self.request_url()
             try:
-                if url.path.rstrip("/") == "/stats":
-                    self.stats_view(query, head_only=True)
+                if url.path.rstrip("/") in {"/stats", stats.SIGNUPS_PATH}:
+                    self.stats_view(url.path.rstrip("/"), query, head_only=True)
                 elif not self.public_document(url.path, head_only=True):
                     super().do_HEAD()
             except (psycopg.Error, PublicationUnavailable):
@@ -267,10 +286,10 @@ def handler_for(path, mode, allow_simulation=False, neon_url=None):
 
         def get(self):
             url, query = self.request_url()
-            if url.path.rstrip("/") == "/stats":
+            if url.path.rstrip("/") in {"/stats", stats.SIGNUPS_PATH}:
                 try:
-                    self.stats_view(query)
-                except psycopg.Error:
+                    self.stats_view(url.path.rstrip("/"), query)
+                except (psycopg.Error, PublicationUnavailable):
                     self.document(stats.login_page(unavailable=True).encode(), "text/html", HTTPStatus.SERVICE_UNAVAILABLE,
                                   False, private=True)
                 return

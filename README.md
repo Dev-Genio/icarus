@@ -98,6 +98,8 @@ The private visitor dashboard is at `/stats`. Set a randomly generated password 
 
 Launch-alert email signups are stored in the private `icarus_metrics.launch_alert_signups` table. The Vercel role only needs INSERT access to this table. Signup does not send an email.
 
+The authenticated Launch signups tab uses `ICARUS_SIGNUPS_DATABASE_URL` on Vercel. Set it to a separate PostgreSQL role with schema USAGE and SELECT on `icarus_metrics.launch_alert_signups` only. The public signup endpoint continues to use the insert-only role.
+
 - **Search and article extraction.** Set `BRAVE_API_KEY` to supplement publisher feeds with Brave News Search. When Qwen is connected, Playwright reads accessible article text for event enrichment. The collector uses feed or search descriptions when article text is unavailable. Set `PPI_PLAYWRIGHT=0` to use descriptions only.
 - **Reddit and X.** Supply a valid Reddit OAuth token with read access and an X bearer token with recent-search access. The collector samples Reddit discussions and public X posts for each recent event. Brave Web Search also helps discover Reddit discussions. Replace the Reddit token when it expires.
 - **Qwen in LM Studio.** Load a local Qwen model such as `qwen/qwen3.5-9b`. The collector checks `http://127.0.0.1:1234/v1/models` and selects a Qwen model. Change the address with `PPI_MODEL_BASE_URL`, pin an identifier with `PPI_MODEL_ID`, or set `PPI_MODEL_API_KEY` if LM Studio requires an API token. An empty `PPI_MODEL_BASE_URL` disables model calls. `PPI_MODEL_TIMEOUT_SECONDS` sets the model API’s idle timeout. Qwen enriches headlines and reviews matching public reactions using JSON schema output. Headlines and baseline sentiment remain available while the model is offline.

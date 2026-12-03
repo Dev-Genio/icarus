@@ -1,16 +1,18 @@
 import hmac
 import re
 import secrets
-from datetime import timedelta
+from datetime import datetime, timedelta
 from html import escape
 from http.cookies import CookieError, SimpleCookie
 
-from .analytics import analytics_report, traffic_summary
+from .analytics import COUNT_TIMEZONE, analytics_report, traffic_summary
 from .store import now, stamp
 
 COOKIE = "icarus_stats"
 SESSION_LIFETIME = 8 * 60 * 60
 PERIODS = {"7", "14", "30"}
+SIGNUPS_PATH = "/stats/signups"
+SIGNUPS_PAGE_SIZE = 25
 
 
 def token_hash(password, token):
@@ -47,15 +49,58 @@ PAGE = """<!doctype html><html lang="en"><head><meta charset="utf-8">
 <link rel="stylesheet" href="/stats.css"></head><body><main><!-- content --></main></body></html>"""
 
 
-def login_page(error=False, unavailable=False):
+def login_page(error=False, unavailable=False, signups=False):
     form = """<form action="/stats/login" method="post"><label for="password">Admin password</label>
     <input id="password" name="password" type="password" autocomplete="current-password" maxlength="256" required>
     <button type="submit">Sign in</button></form>"""
+    if signups:
+        form = form.replace('<label', '<input type="hidden" name="view" value="signups"><label', 1)
     message = '<p class="error" role="alert">The password was incorrect.</p>' if error else ''
     if unavailable:
         message = '<p class="error" role="alert">Statistics are temporarily unavailable.</p>'
         form = ''
     return PAGE.replace("<!-- content -->", f'<section class="login"><a class="brand" href="/">Icarus</a><h1>Visitor statistics</h1>{message}{form}</section>')
+
+
+def admin_header(active):
+    links = []
+    for slug, label, href in (("visitors", "Visitors", "/stats"), ("signups", "Launch signups", SIGNUPS_PATH)):
+        current = ' aria-current="page"' if slug == active else ''
+        links.append(f'<a href="{href}"{current}>{label}</a>')
+    return f"""<header class="masthead"><a class="brand" href="/"><img src="/favicon.svg?v=2" alt="">Icarus</a>
+      <form action="/stats/logout" method="post"><button type="submit">Sign out</button></form></header>
+      <nav class="stats-tabs" aria-label="Admin views">{''.join(links)}</nav>"""
+
+
+def signup_list(db, requested_page):
+    total = db.execute("SELECT count(*) AS total FROM launch_alert_signups").fetchone()["total"]
+    pages = max(1, (total + SIGNUPS_PAGE_SIZE - 1) // SIGNUPS_PAGE_SIZE)
+    page = min(requested_page, pages)
+    offset = (page - 1) * SIGNUPS_PAGE_SIZE
+    rows = []
+    for row in db.execute("""
+        SELECT email, signed_up_at FROM launch_alert_signups ORDER BY signed_up_at DESC, email
+        LIMIT ? OFFSET ?
+    """, (SIGNUPS_PAGE_SIZE, offset)):
+        signed_up = datetime.fromisoformat(row["signed_up_at"]).astimezone(COUNT_TIMEZONE)
+        rows.append(f'<tr><th scope="row">{escape(row["email"])}</th><td>'
+                    f'<time datetime="{signed_up.isoformat()}">{signed_up:%d %b %Y, %H:%M}</time></td></tr>')
+    content = '<p>No launch signups yet.</p>'
+    if rows:
+        content = ('<table class="signups-table"><thead><tr><th scope="col">Email address</th>'
+                   f'<th scope="col">Signed up (IST)</th></tr></thead><tbody>{"".join(rows)}</tbody></table>')
+    if pages > 1:
+        previous = f'<a href="{SIGNUPS_PATH}?page={page - 1}">Previous</a>' if page > 1 else '<span></span>'
+        next_page = f'<a href="{SIGNUPS_PATH}?page={page + 1}">Next</a>' if page < pages else '<span></span>'
+        content += (f'<nav class="signups-pagination" aria-label="Signup pages">{previous}'
+                    f'<span>Showing {offset + 1:,}–{offset + len(rows):,} of {total:,}</span>{next_page}</nav>')
+    label = "signup" if total == 1 else "signups"
+    body = f"""{admin_header('signups')}
+      <section class="hero signup-hero" aria-labelledby="stats-heading">
+        <h1 id="stats-heading">Launch signups</h1><p class="signup-total"><strong>{total:,}</strong> {label}</p>
+      </section>
+      <section class="breakdown signup-list" aria-label="Launch email signups">{content}</section>"""
+    return PAGE.replace("<!-- content -->", body)
 
 
 def count_panel(title, values, *, show_shares=False):
@@ -126,8 +171,7 @@ def dashboard(db, days):
         ("Languages", report["required_only_preferences"]["languages"]),
         ("Time zones", report["required_only_preferences"]["timezones"]),
     ))
-    body = f"""<header class="masthead"><a class="brand" href="/"><img src="/favicon.svg?v=2" alt="">Icarus</a>
-      <form action="/stats/logout" method="post"><button type="submit">Sign out</button></form></header>
+    body = f"""{admin_header('visitors')}
     <section class="hero" aria-labelledby="stats-heading">
       <div class="hero-copy"><h1 id="stats-heading">Visitor<br> statistics</h1>
       <nav class="periods" aria-label="Reporting period">{periods}</nav></div>

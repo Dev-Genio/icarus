@@ -44,6 +44,23 @@ p { color: var(--muted); }
 }
 .brand { display: inline-flex; align-items: center; gap: 9px; font-size: 1.38rem; font-weight: bold; text-decoration: none; }
 .brand img { width: 19px; height: 19px; }
+.stats-tabs {
+  display: flex;
+  gap: 20px;
+  border-bottom: 1px solid var(--rule);
+}
+.stats-tabs a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 0 2px;
+  border-bottom: 2px solid transparent;
+  color: var(--muted);
+  text-decoration: none;
+  font-weight: 650;
+}
+.stats-tabs a[aria-current] { color: var(--gold); border-color: var(--gold); }
+.stats-tabs a:hover { color: var(--ink); }
 .hero {
   position: relative;
   isolation: isolate;
@@ -150,6 +167,19 @@ td { text-align: right; padding-left: 11px; white-space: nowrap; font-variant-nu
 .preferences .breakdown { padding: 8px 0; }
 .preferences h2 { font-size: 1.12rem; color: var(--ink); }
 .measurement-note { max-width: 68ch; font-size: .85rem; }
+.signup-hero { align-items: baseline; }
+.signup-hero h1 { font-size: clamp(2.8rem, 7.3vw, 5.5rem); overflow-wrap: anywhere; }
+.signup-total { justify-self: end; }
+.signup-total strong { color: var(--gold); font: bold 2.2rem/1 Georgia, serif; }
+.signup-list { margin-top: 18px; }
+.signups-table { margin-top: 0; }
+.signups-table thead th { color: var(--muted); font-size: .76rem; text-transform: uppercase; letter-spacing: .06em; }
+.signups-table thead th:last-child { text-align: right; }
+.signups-table tbody th { overflow-wrap: anywhere; }
+.signups-table tbody td { white-space: normal; }
+.signups-pagination { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 8px; margin-top: 14px; font-size: .85rem; }
+.signups-pagination span { color: var(--muted); }
+.signups-pagination a:last-child { text-align: right; }
 
 .login { max-width: 460px; margin: min(11vh, 90px) auto; padding: clamp(20px, 6vw, 44px); background: var(--paper); border-top: 3px solid var(--gold); }
 .login h1 { margin-top: 15px; font-size: clamp(2.6rem, 8vw, 4rem); line-height: .96; }
@@ -165,6 +195,7 @@ td { text-align: right; padding-left: 11px; white-space: nowrap; font-variant-nu
   main { width: calc(100% - 26px); margin-top: 13px; }
   .hero { grid-template-columns: 1fr; gap: 21px; padding-bottom: 15px; }
   .hero h1 br { display: none; }
+  .signup-total { justify-self: start; }
   .hero::before { top: 18%; right: -12%; width: 75%; }
   .hero-numbers { display: grid; grid-template-columns: .92fr 1fr; width: 100%; text-align: left; align-items: end; gap: 12px; }
   .hero-numbers .lifetime { flex-direction: column; gap: 3px; margin: 0; padding: 0 0 0 10px; border-top: 0; border-left: 1px solid var(--rule); }

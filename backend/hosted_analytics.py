@@ -43,6 +43,7 @@ def initialize_hosted_analytics(db):
         );
         CREATE TABLE IF NOT EXISTS stats_sessions (token_hash text PRIMARY KEY, expires_at text NOT NULL);
         CREATE TABLE IF NOT EXISTS launch_alert_signups (email text PRIMARY KEY NOT NULL, signed_up_at text NOT NULL);
+        CREATE INDEX IF NOT EXISTS launch_signups_recent_idx ON launch_alert_signups(signed_up_at DESC, email);
     """)
 
 
@@ -50,7 +51,8 @@ def initialize_hosted_analytics(db):
 def open_hosted_analytics(url, *, read=False):
     with psycopg.connect(url, connect_timeout=5, row_factory=dict_row) as db:
         if read:
-            db.execute("SET TRANSACTION READ ONLY; SET LOCAL search_path TO icarus_metrics, pg_catalog")
+            db.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY; "
+                       "SET LOCAL search_path TO icarus_metrics, pg_catalog")
         else:
             db.execute("""
                 SET LOCAL search_path TO icarus_metrics, pg_catalog;

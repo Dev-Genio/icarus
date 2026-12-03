@@ -22,6 +22,7 @@
     { "source": "/robots.txt", "destination": "/api/index?__icarus_route=/robots.txt" },
     { "source": "/sitemap.xml", "destination": "/api/index?__icarus_route=/sitemap.xml" },
     { "source": "/stats", "destination": "/api/index?__icarus_route=/stats" },
+    { "source": "/stats/signups", "destination": "/api/index?__icarus_route=/stats/signups" },
     { "source": "/stats/login", "destination": "/api/index?__icarus_route=/stats/login" },
     { "source": "/stats/logout", "destination": "/api/index?__icarus_route=/stats/logout" },
     { "source": "/api/dashboard", "destination": "/api/index?__icarus_route=/api/dashboard" },
