@@ -268,7 +268,7 @@ EMOTION_LABEL = "COALESCE(r.emotion, expressed_emotion(COALESCE(r.source_text, r
 
 
 def snapshot(db, mode, hours, platform, person, selected_id=None, search="", region="IN", trend="", topic="",
-             require_detailed=False, tag="", reacted_only=False, trend_hours=None, paginate=None, story_ids=None):
+             require_detailed=False, tag="", reacted_only=False, trend_hours=None, paginate=None, story_ids=None, trend_region=None):
     db.execute("BEGIN")
     postgres = getattr(db, "postgres", False)
     emotion_label = "r.emotion" if postgres else EMOTION_LABEL
@@ -441,7 +441,8 @@ def snapshot(db, mode, hours, platform, person, selected_id=None, search="", reg
         event["report_count"] += bool(event["url"])
     regional = []
     if trend:
-        regional = keyword_context(db, events, clock, stamp, region, trend, topic, hours=trend_hours or hours)
+        regional = keyword_context(db, events, clock, stamp, region, trend, topic, hours=trend_hours or hours,
+                                  selected_region=trend_region)
     visible = sorted(
         (event for event in events.values() if not reacted_only or event["total"] or event["id"] == selected_id),
         key=lambda event: (event["latest_report_at"], event["id"]), reverse=True,
@@ -459,6 +460,52 @@ def snapshot(db, mode, hours, platform, person, selected_id=None, search="", reg
     return {"mode": mode, "as_of": stamp(now()), "events": visible,
             "tracked_event_count": len(events) if tracked_count is None else tracked_count,
             "selected_event_id": selected_id, "sources": states, "regional_trends": regional}
+
+
+def trend_reaction_summary(db, story_ids, hours, platform=None, person=None, *, require_detailed=False):
+    result = {"total": 0, "pending": 0, "counts": {}, "emotions": {}}
+    if not story_ids:
+        return result
+    window, params = reaction_window(hours, stamp(now() - timedelta(hours=hours)))
+    postgres = getattr(db, "postgres", False)
+    grouped = "COALESCE(s.story_id,r.event_id)"
+    if postgres:
+        scope = f"{grouped}=ANY(?)"
+        params.append(list(story_ids))
+    else:
+        scope = f"{grouped} IN (" + ",".join("?" for _ in story_ids) + ")"
+        params.extend(story_ids)
+    filters = []
+    for field, value in (("platform", platform), ("person_category", person)):
+        if value:
+            filters.append(f"AND r.{field}=?")
+            params.append(value)
+    reviewed = ("r.decision_context IS NOT NULL OR r.analysis_method='sample'" if require_detailed
+                else "r.context_reviewed=1 OR r.analysis_method IN ('sample','curated_sample')")
+    emotion = "r.emotion" if postgres else EMOTION_LABEL
+    for row in db.execute(f"""
+        WITH distinct_reactions AS (
+            SELECT r.*, row_number() OVER (
+                PARTITION BY r.platform,r.source_id
+                ORDER BY r.decision_context IS NOT NULL DESC,r.context_reviewed DESC,r.posted_at DESC,r.event_id
+            ) AS reaction_rank
+            FROM reactions r LEFT JOIN event_stories s ON s.event_id=r.event_id
+            WHERE {window} AND {scope} AND r.analysis_method!='excluded' {" ".join(filters)}
+        )
+        SELECT r.sentiment,{emotion} AS emotion,CASE WHEN {reviewed} THEN 1 ELSE 0 END AS reviewed,
+               count(*) AS n
+        FROM distinct_reactions r WHERE reaction_rank=1 GROUP BY 1,2,3
+    """, params):
+        n = row["n"]
+        result["total"] += n
+        if row["reviewed"]:
+            label = row["sentiment"]
+            result["counts"][label] = result["counts"].get(label, 0) + n
+        else:
+            result["pending"] += n
+        if label := row["emotion"]:
+            result["emotions"][label] = result["emotions"].get(label, 0) + n
+    return result
 
 
 def event_reactions(db, event_id, hours, platform, person, limit=20, require_detailed=False):

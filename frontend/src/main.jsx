@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { geoDistance } from 'd3-geo';
 import EventMap, { tone } from './globe';
@@ -135,22 +135,25 @@ function KeywordTags({ tags }) {
   return <div className="keyword-tags">{tags?.map(tag => <span key={tag}>{tag}</span>)}</div>;
 }
 
-function RegionalTrends({ regions, rows, region, selected, changeRegion, selectTrend, loading, topic, hours }) {
+function RegionalTrends({ regions, rows, region, selected, selectedRegion, changeRegion, selectTrend, loading, topic, hours }) {
   const { t } = useLanguage();
   return <section className="control-section regional-trends" aria-labelledby="regional-trends-heading" aria-busy={loading}>
     <div className="trends-heading">
       <div className="section-title"><span className="section-emblem"><Icon name="laurel" size={20}/></span>
-        <div><h2 id="regional-trends-heading">{topic ? `${t('Regional search trends')} · ${t(topic)}` : t('Regional search trends')}</h2>
-        <p><a href={`https://trends.google.com/trending?geo=${encodeURIComponent(region)}`}
+        <div><h2 id="regional-trends-heading">{topic ? `${t('Regional search trends')} · ${t(topic)}` : t(region === 'WW' ? 'Worldwide search trends' : 'Regional search trends')}</h2>
+        <p><a href={`https://trends.google.com/trending${region === 'WW' ? '' : `?geo=${encodeURIComponent(region)}`}`}
           target="_blank" rel="noreferrer">Google Trends</a> · {t(RANGE_LABELS[hours])}</p></div></div>
       <Filter icon="globe" label="Trend region" value={region} onChange={changeRegion}
-        options={Object.entries(regions ?? { IN: 'India' })}/>
+        options={[[ 'WW', 'Worldwide' ], ...Object.entries(regions ?? { IN: 'India' })]}/>
     </div>
     {rows.length ? <div className="trending-keywords">
-      {rows.map(row => <button key={row.keyword} type="button" aria-pressed={selected === row.keyword} disabled={loading}
-        onClick={() => selectTrend(region, selected === row.keyword ? '' : row.keyword)}>
-        <span>{row.label}</span><small>{row.volume ? t('{n} searches', { n: row.volume }) : t('Volume unavailable')}</small>
-      </button>)}
+      {rows.map(row => {
+        const active = selected === row.keyword && selectedRegion === row.region;
+        return <button key={`${row.region}:${row.keyword}`} type="button" aria-pressed={active} disabled={loading}
+          onClick={() => selectTrend(active ? region : row.region, active ? '' : row.keyword)}>
+          <span>{row.label}</span><small>{region === 'WW' && `${row.region_name} · `}{row.volume ? t('{n} searches', { n: row.volume }) : t('Volume unavailable')}</small>
+        </button>;
+      })}
     </div> : loading ? <p className="small-empty" role="status">{t('Loading regional trends…')}</p>
       : <p className="small-empty">{topic ? t('No recent {topic} trends linked to news in this region.', { topic: t(topic) }) : t('No recent trends available for this region.')}</p>}
     {selected && <button className="clear-trend" type="button" onClick={() => selectTrend(region, '')}>{t('Clear keyword filter')}</button>}
@@ -187,12 +190,13 @@ function emotionLabel(emotion, t) {
 
 function EmotionBreakdown({ counts = {}, total }) {
   const { t } = useLanguage();
+  const headingId = useId();
   const rows = Object.entries(counts).sort(([key, count], [otherKey, otherCount]) =>
     Number(key === 'unclear') - Number(otherKey === 'unclear') || otherCount - count || key.localeCompare(otherKey));
   const labeled = rows.reduce((sum, [, count]) => sum + count, 0);
   const shares = percentages(counts, labeled, rows.map(([key]) => key));
-  return <section className="emotion-breakdown" aria-labelledby="emotion-heading">
-    <div className="breakdown-title"><h3 id="emotion-heading">{t('Emotion breakdown')}</h3>
+  return <section className="emotion-breakdown" aria-labelledby={headingId}>
+    <div className="breakdown-title"><h3 id={headingId}>{t('Emotion breakdown')}</h3>
       {total > 0 && <span>{t('{n} of {total} reactions labeled', { n: number.format(labeled), total: number.format(total) })}</span>}
     </div>
     {rows.map(([key, count]) => <div className="sentiment-row emotion-row" key={key}>
@@ -510,11 +514,31 @@ function SourceDialog({ sources, mode, simulation, error, fetching, updatedAt, c
   </dialog>;
 }
 
+const WORLD_TREND_FOCUS = {lat: 18, lon: 5};
+const DEFAULT_TOPICS = ['Politics', 'Influencers', 'Military & War', 'Pop Culture', 'Markets', 'Technology',
+  'Climate', 'Society', 'Sports', 'Earthquakes', 'Other'];
 const DISCOVERY_MODES = [['news', 'News'], ['trends', 'Search Trends'], ['hashtags', 'Hash Tags']];
 
 function initialDiscoveryMode() {
   const mode = new URLSearchParams(window.location.search).get('view');
   return DISCOVERY_MODES.some(([id]) => id === mode) ? mode : 'news';
+}
+
+function ReactionSummary({counts = {}, emotions = {}, total, pending = 0}) {
+  const {t} = useLanguage();
+  const reviewed = Object.fromEntries(SENTIMENTS.map(label => [label, counts[label] ?? 0]));
+  const scored = SENTIMENTS.reduce((sum, label) => sum + reviewed[label], 0);
+  const shares = percentages(reviewed, scored);
+  return <div className="discovery-reaction-summary">
+    <div className="breakdown-title"><h3>{t('Reaction sentiment')}</h3>
+      <span>{number.format(scored)} / {number.format(total)} {t('reviewed')}</span></div>
+    <SentimentBar counts={reviewed} total={scored} pending={pending} shares={shares}/>
+    {SENTIMENTS.map(label => <div className="sentiment-row" key={label}>
+      <span className={`sentiment-name ${label}`}>{t(capitalize(label))}</span>
+      <span>{number.format(reviewed[label])}</span><strong>{scored ? `${shares[label]}%` : '—'}</strong>
+    </div>)}
+    <EmotionBreakdown counts={emotions} total={total}/>
+  </div>;
 }
 
 function PublicHashtags({data, loading, error, input, onInput, region, onRegion, onTag}) {
@@ -548,7 +572,7 @@ function PublicHashtags({data, loading, error, input, onInput, region, onRegion,
             aria-pressed={name === region} onClick={() => onRegion(name === region ? '' : name)}>{name} · {number.format(count)}</button>)}
         </nav>}
         <p className="small-empty">{t('Regions describe linked story locations. Emotions describe the whole reaction.')}</p>
-        <EmotionBreakdown counts={data.emotions} total={data.selected.count}/>
+        <ReactionSummary counts={data.sentiments} emotions={data.emotions} total={data.selected.count} pending={data.pending}/>
       </section>
       <section>
         <h3>{t('Posts and comments')}</h3>
@@ -592,8 +616,9 @@ function App({ openCookies, rememberLanguage, cookieNoticeOpen }) {
   const [selection, setSelection] = useState(routeEvent);
   const [listSelection, setListSelection] = useState(null);
   const [linkedEvent, setLinkedEvent] = useState(routeEvent);
-  const [region, setRegion] = useState('IN');
+  const [region, setRegion] = useState(() => initialDiscoveryMode() === 'trends' ? 'WW' : 'IN');
   const [trend, setTrend] = useState('');
+  const [trendRegion, setTrendRegion] = useState('');
   const [topic, setTopic] = useState('');
   const [tag, setTag] = useState('');
   const [searchInput, setSearchInput] = useState('');
@@ -605,14 +630,14 @@ function App({ openCookies, rememberLanguage, cookieNoticeOpen }) {
   const mapPanel = useRef(null);
   const detail = useRef(null);
   const hashtagsParams = new URLSearchParams({hours, ...(hashtagQuery && {q: hashtagQuery}),
-    ...(selectedHashtag && {tag: selectedHashtag}), ...(hashtagRegion && {tag_region: hashtagRegion})});
+    ...(selectedHashtag && {tag: selectedHashtag}), ...(hashtagRegion && {tag_region: hashtagRegion}), ...(topic && {topic})});
   const hashtagFeed = usePoll(isHashtagMode ? `/api/hashtags?${hashtagsParams}` : null, revision);
   const scope = isHashtagMode ? hashtagFeed.data?.story_ids?.join(',') : '';
   const filters = useMemo(() => new URLSearchParams({ hours, reactions: isHashtagMode ? 'real' : reactionMode, lang: language,
     ...(!isHashtagMode && platform && { platform }), ...(!isHashtagMode && person && { person }),
-    ...(!isHashtagMode && search && { q: search }), region, ...(!isHashtagMode && trend && { trend }),
+    ...(!isHashtagMode && search && { q: search }), region, ...(!isHashtagMode && trend && { trend, trend_region: trendRegion || region }),
     ...(topic && { topic }), ...(!isHashtagMode && tag && { tag }), ...(scope && {story_ids: scope}),
-  }).toString(), [hours, platform, person, reactionMode, language, search, region, trend, topic, tag, scope, isHashtagMode]);
+  }).toString(), [hours, platform, person, reactionMode, language, search, region, trend, trendRegion, topic, tag, scope, isHashtagMode]);
   const query = useMemo(() => {
     const params = new URLSearchParams(filters);
     if (linkedEvent) params.set('event', linkedEvent);
@@ -637,19 +662,20 @@ function App({ openCookies, rememberLanguage, cookieNoticeOpen }) {
   const hashtagMarkers = (hashtagFeed.data?.markers ?? []).map(marker => ({
     ...marker, id: JSON.stringify([marker.tag, marker.region]), markerLabel: marker.title, location: marker.region, total: marker.count, pending: marker.count,
   }));
-  const trendMarkers = data?.trend_location ? (data.regional_trends ?? []).slice(0, 20).map(row => ({
-    ...data.trend_location, id: row.keyword, title: row.label, markerLabel: row.label, total: 1, pending: 1,
-  })) : [];
+  const trendMarkers = (data?.regional_trends ?? [])
+    .filter(row => row.lat != null && row.lon != null && (region === 'WW' || row.region === region))
+    .map(row => ({...row, id: `${row.region}:${row.keyword}`, title: row.label,
+      markerLabel: row.label, total: 1, pending: 1}));
   const visibleMapEvents = discoveryMode === 'trends' ? trendMarkers : isHashtagMode ? hashtagMarkers :
     mapSentiment ? mapEvents.filter(event => tone(event) === mapSentiment) : mapEvents;
-  const mapSelection = discoveryMode === 'trends' ? trend : isHashtagMode ?
+  const mapSelection = discoveryMode === 'trends' ? (trend ? `${trendRegion || region}:${trend}` : '') : isHashtagMode ?
     (hashtagMarkers.find(item => item.tag === hashtagFeed.data?.selected?.id && (!hashtagRegion || item.region === hashtagRegion))?.id ?? '') : null;
   const defaultEvent = events.find(event => isMappable(event) && (!mapSentiment || tone(event) === mapSentiment))
     || events.find(event => event.total > 0) || events[0];
   const selectedId = linkedEvent ? snapshot?.selected_event_id || linkedEvent : selection;
   const selectedFromList = listSelection?.filters === filters && listSelection.event.id === selectedId
     ? listSelection.event : null;
-  const selected = events.find(event => event.id === selectedId) || selectedFromList || (linkedEvent ? undefined : defaultEvent);
+  const selected = events.find(event => event.id === selectedId) || selectedFromList || (linkedEvent || (discoveryMode === 'trends' && !trend) ? undefined : defaultEvent);
   const selectedLocation = visibleMapEvents.find(event => event.id === (mapSelection ?? selectedId));
   const selectedTitle = selected?.display_title ?? selected?.title;
   useEffect(() => {
@@ -661,7 +687,9 @@ function App({ openCookies, rememberLanguage, cookieNoticeOpen }) {
   useEffect(() => {
     function restoreRoute() {
       const id = routeEvent();
-      setDiscoveryMode(initialDiscoveryMode());
+      const mode = initialDiscoveryMode();
+      setDiscoveryMode(mode);
+      if (mode === 'trends') setRegion('WW');
       setLinkedEvent(id);
       setSelection(id);
       setListSelection(null);
@@ -715,7 +743,8 @@ function App({ openCookies, rememberLanguage, cookieNoticeOpen }) {
     setTrend('');
     setSelection(null);
     setLinkedEvent(null);
-    if (window.location.pathname !== '/') window.history.pushState(null, '', '/');
+    if (isHashtagMode) setSelectedHashtag('');
+    if (window.location.pathname !== '/') window.history.pushState(null, '', discoveryMode === 'news' ? '/' : `/?view=${discoveryMode}`);
     const point = snapshot?.events.find(event => (!value || topicsFor(event).includes(value)) && isMappable(event));
     setFocus(point ? { lat: point.lat, lon: point.lon } : null);
   }
@@ -738,8 +767,9 @@ function App({ openCookies, rememberLanguage, cookieNoticeOpen }) {
   }
 
   function selectTrend(nextRegion, keyword) {
-    setRegion(nextRegion);
+    if (!(discoveryMode === 'trends' && region === 'WW' && keyword)) setRegion(nextRegion);
     setTrend(keyword);
+    setTrendRegion(keyword ? nextRegion : '');
     centeredSearch.current = '';
     setSelection(null);
     setLinkedEvent(null);
@@ -750,6 +780,13 @@ function App({ openCookies, rememberLanguage, cookieNoticeOpen }) {
   function changeDiscoveryMode(value) {
     setDiscoveryMode(value);
     if (value !== 'news') setTopic('');
+    if (value === 'trends' && discoveryMode !== 'trends') {
+      setRegion('WW');
+      setTrend('');
+      setTrendRegion('');
+      setSelection(null);
+      setLinkedEvent(null);
+    }
     if (value === 'news' && trend) setTrend('');
     const url = new URL(window.location.href);
     if (value === 'news') url.searchParams.delete('view');
@@ -771,7 +808,7 @@ function App({ openCookies, rememberLanguage, cookieNoticeOpen }) {
       setFocus({lat: marker.lat, lon: marker.lon});
       chooseHashtag(marker.tag, marker.region);
     } else if (discoveryMode === 'trends') {
-      selectTrend(region, marker.id);
+      selectTrend(marker.region, marker.keyword);
       setFocus({lat: marker.lat, lon: marker.lon});
     } else select(marker);
   }
@@ -839,6 +876,13 @@ function App({ openCookies, rememberLanguage, cookieNoticeOpen }) {
           </button>
         </div>
       </div>
+      <div className="map-topic-strip">
+        <nav className="topic-nav map-topic-nav" aria-label={t('Topics')}>
+          <button type="button" data-analytics="topic_filter" aria-pressed={!topic} onClick={() => changeTopic('')}>{t('All topics')}</button>
+          {(data?.topics ?? DEFAULT_TOPICS).map(value => <button type="button" key={value} data-analytics="topic_filter" aria-pressed={topic === value}
+            onClick={() => changeTopic(value)}>{t(value)}</button>)}
+        </nav>
+      </div>
       {isHashtagMode && <PublicHashtags {...hashtagFeed} input={hashtagInput} region={hashtagRegion}
         onInput={value => { setHashtagInput(value); chooseHashtag(''); }}
         onRegion={value => chooseHashtag(selectedHashtag || hashtagFeed.data?.selected?.id || '', value)}
@@ -846,9 +890,13 @@ function App({ openCookies, rememberLanguage, cookieNoticeOpen }) {
       {(!isHashtagMode || scope) && <>
       {discoveryMode === 'trends' && <div className="panel trend-mode">
         {!demo ? <RegionalTrends regions={data?.trend_regions} rows={data?.regional_trends ?? []}
-          region={region} selected={trend} changeRegion={value => selectTrend(value, '')}
+          region={region} selected={trend} selectedRegion={trendRegion || region} changeRegion={value => selectTrend(value, '')}
           selectTrend={selectTrend} loading={loading} topic={topic} hours={hours}/>
           : <p className="small-empty">{t('Search trends are available with live data.')}</p>}
+        {trend && snapshot?.trend_reactions && <section className="trend-reaction-panel">
+          <h3>{t('Reactions across linked stories')}</h3>
+          <ReactionSummary {...snapshot.trend_reactions}/>
+        </section>}
       </div>}
       <section className="view-controls" id="view-controls" aria-label={t('View filters')} hidden={!filtersOpen}>
         <div className="control-section scope-section">
@@ -864,13 +912,6 @@ function App({ openCookies, rememberLanguage, cookieNoticeOpen }) {
           </div>
         </div>
       </section>
-      <div className="map-topic-strip">
-        <nav className="topic-nav map-topic-nav" aria-label={t('Topics')}>
-          <button type="button" data-analytics="topic_filter" aria-pressed={!topic} onClick={() => changeTopic('')}>{t('All topics')}</button>
-          {data?.topics?.map(value => <button type="button" key={value} data-analytics="topic_filter" aria-pressed={topic === value}
-            onClick={() => changeTopic(value)}>{t(value)}</button>)}
-        </nav>
-      </div>
       <div className="workspace-grid">
         <section className="panel map-panel" aria-label={t(mapView === 'flat' ? 'Event map' : 'Event globe')}
           aria-busy={fetching} ref={mapPanel}>
@@ -891,7 +932,7 @@ function App({ openCookies, rememberLanguage, cookieNoticeOpen }) {
               </div>
           </div>
           <EventMap key={discoveryMode} markerMode={discoveryMode} view={mapView} t={t} events={visibleMapEvents}
-            focus={(discoveryMode === 'trends' && data?.trend_location) || (isHashtagMode && selectedLocation) || focus || initialFocus}
+            focus={(discoveryMode === 'trends' && (selectedLocation || data?.trend_location || (region === 'WW' && WORLD_TREND_FOCUS))) || (isHashtagMode && selectedLocation) || focus || initialFocus}
             sentiment={discoveryMode === 'news' ? mapSentiment : ''} onSentimentChange={setMapSentiment}
             showUnrated={mapSentiment === 'unrated' || mapEvents.some(event => tone(event) === 'unrated')}
             selectedLocation={selectedLocation} selected={mapSelection ?? selected?.id} onSelect={selectDiscoveryMarker}/>

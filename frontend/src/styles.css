@@ -1129,3 +1129,6 @@ body:has(.source-dialog[open]) { overflow: hidden; }
 .marker.discovery-marker .marker-core { fill: var(--gold); }
 .marker.discovery-marker .marker-halo { stroke: var(--gold); }
 .discovery-marker-key { padding: 4px 8px; color: var(--muted); font-size: .8rem; }
+.trend-reaction-panel { margin-top: 11px; padding-top: 12px; border-top: 1px solid var(--border); }
+.trend-reaction-panel .discovery-reaction-summary { max-width: 620px; }
+.discovery-reaction-summary .emotion-breakdown { margin-top: 12px; }

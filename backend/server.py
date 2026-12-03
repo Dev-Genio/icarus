@@ -25,7 +25,7 @@ from .hosted_analytics import open_hosted_analytics
 from .keywords import REGIONS, key as keyword_key
 from .launch_alerts import save_signup, signup_email
 from .hashtag_topics import hashtag_topics
-from .news import COUNTRY_NAMES, named_location
+from .news import named_location
 from .neon_store import PublicationUnavailable, open_public_data, publish, publish_loop
 from .polling import poll_loop, run_once
 from .public_reactions import REAL_PLATFORMS
@@ -34,13 +34,17 @@ from .seo import agent_guide, event_indexable, page_html, public_origin, robots,
 from .topics import TOPICS
 from .translation import LANGUAGES, add_display_titles, translate_titles
 from .simulation import PLATFORM as SIMULATED_PLATFORM, simulate_snapshot, simulated_reactions
-from .store import Person, database, event_reactions, initialize, now, snapshot, stamp, story_id
+from .store import Person, database, event_reactions, initialize, now, snapshot, stamp, story_id, trend_reaction_summary
 from .story_list import PAGE_SIZES, story_page
 
 ROOT = Path(__file__).resolve().parent.parent
 
 
 EVENT_ROUTE = re.compile(r"/events/([a-z0-9-]{1,80})/?")
+TREND_PLACES = {
+    "HK": {"location": "Hong Kong", "lat": 22.3193, "lon": 114.1694},
+    "SG": {"location": "Singapore", "lat": 1.3521, "lon": 103.8198},
+}
 PUBLIC_API_PATHS = {"/api/dashboard", "/api/stories", "/api/title-translations", "/api/hashtags"}
 PUBLIC_DOCUMENT_PATHS = {"/", "/robots.txt", "/llms.txt", "/feed.xml", "/sitemap.xml"}
 
@@ -372,6 +376,7 @@ def handler_for(path, mode, allow_simulation=False, neon_url=None):
             selected_id = query.get("event", [None])[0]
             search = query.get("q", [""])[0].strip()
             region = query.get("region", ["IN"])[0]
+            trend_region = query.get("trend_region", [region])[0]
             trend = query.get("trend", [""])[0]
             topic = query.get("topic", [""])[0]
             tag = query.get("tag", [""])[0].strip()
@@ -396,10 +401,14 @@ def handler_for(path, mode, allow_simulation=False, neon_url=None):
                     if max(len(text), len(selected), len(hashtag_region)) > 64:
                         self.respond({"error": "Hashtags are limited to 64 characters."}, HTTPStatus.BAD_REQUEST)
                         return
-                    self.respond(hashtag_topics(db, int(hours), text, selected, hashtag_region))
+                    if topic and topic not in TOPICS:
+                        self.respond({"error": "Invalid topic."}, HTTPStatus.BAD_REQUEST)
+                        return
+                    self.respond(hashtag_topics(db, int(hours), text, selected, hashtag_region, topic))
                     return
                 if url.path in {"/api/dashboard", "/api/stories"}:
-                    if max(len(search), len(trend), len(tag)) > 160 or not re.fullmatch(r"[A-Z]{2}(?:-[A-Z0-9]{1,3})?", region):
+                    if max(len(search), len(trend), len(tag)) > 160 or any(
+                            not re.fullmatch(r"[A-Z]{2}(?:-[A-Z0-9]{1,3})?", code) for code in (region, trend_region)):
                         self.respond({"error": "Invalid region or search longer than 160 characters."}, HTTPStatus.BAD_REQUEST)
                         return
                     if topic and topic not in TOPICS:
@@ -430,7 +439,8 @@ def handler_for(path, mode, allow_simulation=False, neon_url=None):
                                     None if is_story_list else selected_id, search, region,
                                     keyword_key(trend), topic, require_detailed=require_detailed, tag=tag,
                                     reacted_only=not is_story_list and coverage == "reacted" and not simulate,
-                                    trend_hours=int(hours), paginate=None if simulate else paginate, story_ids=story_ids)
+                                    trend_hours=int(hours), paginate=None if simulate else paginate, story_ids=story_ids,
+                                    trend_region=trend_region)
                     if simulate:
                         data = simulate_snapshot(data, int(hours), platform, person,
                                                  None if is_story_list else selected_id,
@@ -449,10 +459,21 @@ def handler_for(path, mode, allow_simulation=False, neon_url=None):
                                 trend_regions=REGIONS | {row["region"]: REGIONS.get(row["region"], row["region"])
                                                          for row in db.execute("SELECT DISTINCT region FROM regional_trends")},
                                 visitors=visitors)
-                    country = COUNTRY_NAMES.get(REGIONS.get(region.split("-")[0], "").casefold())
-                    if country:
-                        location = REGIONS.get(region, country)
-                        data["trend_location"] = named_location(country, location) or named_location(country, "")
+                    trend_locations = {}
+                    for item in data["regional_trends"]:
+                        code = item["region"]
+                        if code not in trend_locations:
+                            label = data["trend_regions"].get(code, code)
+                            country_label = data["trend_regions"].get(code.split("-")[0], "")
+                            trend_locations[code] = (TREND_PLACES.get(code)
+                                                     or named_location("Turkey" if code == "TR" else country_label, label))
+                        item.update(trend_locations[code])
+                    if region in trend_locations:
+                        data["trend_location"] = trend_locations[region]
+                    if trend and not simulate:
+                        data["trend_reactions"] = trend_reaction_summary(
+                            db, [event["id"] for event in data["events"]], int(hours), platform, person,
+                            require_detailed=require_detailed)
                     publication = db.as_of if getattr(db, "postgres", False) else None
                     if publication:
                         data["as_of"] = publication

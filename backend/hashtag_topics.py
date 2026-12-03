@@ -7,6 +7,7 @@ from datetime import timedelta
 from .hashtags import extract_hashtags
 from .news import COUNTRY_LABELS, COUNTRY_NAMES
 from .store import now, reaction_window, stamp
+from .topics import event_topics
 
 SCAN_LIMIT = 10000
 
@@ -19,23 +20,31 @@ def story_region(location):
     return ""
 
 
-def hashtag_topics(db, hours, query="", selected="", region=""):
+def hashtag_topics(db, hours, query="", selected="", region="", topic=""):
     postgres = getattr(db, "postgres", False)
     source = "to_jsonb(r)->>'hashtags'" if postgres else "r.source_text"
     window, params = reaction_window(hours, stamp(now() - timedelta(hours=hours)))
     rows = db.execute(f"""
-        SELECT r.platform,r.source_id,r.posted_at,r.reaction,r.url,r.emotion,
-               COALESCE(s.story_id,r.event_id) AS story_id,e.title,e.location,e.lat,e.lon,{source} AS tag_source
+        SELECT r.platform,r.source_id,r.posted_at,r.reaction,r.url,r.emotion,r.sentiment,r.context_reviewed,r.analysis_method,
+               COALESCE(s.story_id,r.event_id) AS story_id,e.title,e.summary,e.location,e.lat,e.lon,COALESCE(n.topic,e.category) AS category,{source} AS tag_source
         FROM reactions r
         LEFT JOIN event_stories s ON s.event_id=r.event_id
         JOIN events e ON e.id=COALESCE(s.story_id,r.event_id)
+        LEFT JOIN news_topics n ON n.event_id=e.id
         WHERE {window} AND r.analysis_method!='excluded'
         ORDER BY r.posted_at DESC,r.platform,r.source_id,r.event_id LIMIT ?
     """, (*params, SCAN_LIMIT + 1)).fetchall()
     labels = {}
     groups = defaultdict(dict)
+    topic_matches = {}
     for raw in rows[:SCAN_LIMIT]:
         row = dict(raw)
+        if topic:
+            story = row["story_id"]
+            if story not in topic_matches:
+                topic_matches[story] = topic in event_topics(row["title"], row["summary"], row["category"])
+            if not topic_matches[story]:
+                continue
         row["region"] = story_region(row["location"])
         source_text = row["tag_source"]
         tags = (json.loads(source_text) if postgres and source_text is not None
@@ -69,7 +78,10 @@ def hashtag_topics(db, hours, query="", selected="", region=""):
             markers.append(dict(tag=tag, title="#" + labels[tag], region=name,
                                 lat=marker["lat"], lon=marker["lon"], count=len(group)))
 
+    reviewed = [row for row in matches if row["context_reviewed"] or row["analysis_method"] in {"sample", "curated_sample"}]
     return {
+        "sentiments": dict(Counter(row["sentiment"] for row in reviewed)),
+        "pending": len(matches) - len(reviewed),
         "tags": [summary(tag) for tag in ranked[:36]],
         "selected": summary(selected) if selected else None,
         "regions": sorted(regions),

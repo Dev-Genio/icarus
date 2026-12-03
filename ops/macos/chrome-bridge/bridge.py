@@ -57,9 +57,38 @@ def matching_hashtag(tags, headlines):
     return None
 
 
+def trend_keywords(db, clock):
+    rows = db.execute("""
+        WITH links AS (
+            SELECT r.event_id, a.keyword, a.started_at
+            FROM trend_articles a JOIN event_reports r ON r.url=a.url
+            WHERE a.started_at BETWEEN ? AND ?
+            UNION
+            SELECT e.id, a.keyword, a.started_at
+            FROM trend_articles a JOIN events e ON e.url=a.url
+            WHERE a.started_at BETWEEN ? AND ?
+        )
+        SELECT event_id,keyword FROM links ORDER BY started_at DESC LIMIT 180
+    """, (stamp(clock - timedelta(hours=24)), stamp(clock)) * 2)
+    matches = {}
+    for row in rows:
+        phrase = " ".join(row["keyword"].split())
+        if 4 <= len(phrase) <= 90:
+            matches.setdefault(row["event_id"], phrase)
+    return matches
+
+
+def search_urls(terms):
+    return [
+        "https://www.reddit.com/search/?" + urlencode({"q": terms, "sort": "new", "t": "week"}),
+        "https://x.com/search?" + urlencode({"q": terms, "f": "live"}),
+    ]
+
+
 def targets(hashtags=()):
     clock = datetime.now(UTC)
     with database(DB) as db:
+        keywords = trend_keywords(db, clock)
         events = db.execute("""
             WITH recent AS (
                 SELECT id, title, occurred_at, category,
@@ -68,9 +97,15 @@ def targets(hashtags=()):
                 WHERE id LIKE 'news-%' AND occurred_at BETWEEN ? AND ?
             )
             SELECT id, title FROM recent
-            ORDER BY category_rank > 2, occurred_at DESC, id LIMIT 16
+            ORDER BY category_rank > 2, occurred_at DESC, id LIMIT 24
         """, (stamp(clock - timedelta(days=2)), stamp(clock))).fetchall()
         jobs = []
+        covered = {event["id"] for event in events}
+        extra_ids = [event_id for event_id in keywords if event_id not in covered][:8]
+        if extra_ids:
+            marks = ",".join("?" for _ in extra_ids)
+            events += db.execute(f"SELECT id,title FROM events WHERE id IN ({marks}) ORDER BY occurred_at DESC,id",
+                                 extra_ids).fetchall()
         for event in events:
             event_id = event["id"]
             thread_links = db.execute("""
@@ -83,12 +118,16 @@ def targets(hashtags=()):
             terms = search_terms(event["title"])
             tag = matching_hashtag(hashtags, [event["title"], *(row["title"] for row in reports)])
             urls = [row["url"] for row in thread_links]
-            if terms:
-                urls.append("https://www.reddit.com/search/?" + urlencode({"q": terms, "sort": "new", "t": "week"}))
-                urls.append("https://x.com/search?" + urlencode({"q": terms, "f": "live"}))
+            if trend := keywords.get(event_id):
+                urls.extend(search_urls(f'"{trend}"' if " " in trend else trend))
             if tag:
                 urls.append("https://x.com/search?" + urlencode({"q": "#" + tag, "f": "live"}))
-            jobs.extend({"event": event_id, "url": url} for url in urls)
+                spaced = re.sub(r"(?<=[a-z0-9])(?=[A-Z])", " ", tag.replace("_", " "))
+                if " " in spaced:
+                    urls.extend(search_urls(f'"{spaced}"')[:1])
+            if terms:
+                urls.extend(search_urls(terms))
+            jobs.extend({"event": event_id, "url": url} for url in dict.fromkeys(urls))
     return jobs
 
 

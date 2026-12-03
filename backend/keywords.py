@@ -1,5 +1,5 @@
 import re
-from collections import defaultdict
+from collections import Counter, defaultdict
 from datetime import timedelta
 from unicodedata import category, normalize
 
@@ -92,7 +92,7 @@ def initialize_keywords(db):
 def topic_trend_keys(db, region, topic, since, until):
     rows = db.execute("""
         WITH linked AS (
-            SELECT keyword, url FROM trend_articles WHERE region = ? AND started_at BETWEEN ? AND ?
+            SELECT keyword, url FROM trend_articles WHERE (? = 'WW' OR region = ?) AND started_at BETWEEN ? AND ?
         ), matches AS (
             SELECT linked.keyword, e.id AS event_id FROM linked JOIN events e ON e.url = linked.url
             UNION
@@ -101,17 +101,18 @@ def topic_trend_keys(db, region, topic, since, until):
         SELECT matches.keyword, e.title, e.summary, COALESCE(q.topic, e.category) AS category
         FROM matches JOIN events e ON e.id = matches.event_id
         LEFT JOIN news_topics q ON q.event_id = e.id
-    """, (region, since, until))
+    """, (region, region, since, until))
     return {row["keyword"] for row in rows
             if topic in event_topics(row["title"], row["summary"], row["category"])}
 
 
-def keyword_context(db, events, clock, stamp, region, selected_keyword, topic="", *, hours=24):
+def keyword_context(db, events, clock, stamp, region, selected_keyword, topic="", *, hours=24, selected_region=None):
     since = stamp(clock - timedelta(hours=hours))
     until = stamp(clock)
     trends = {}
     terms = defaultdict(list)
     regional = []
+    seen = set()
     for row in db.execute("""
         SELECT * FROM regional_trends WHERE started_at BETWEEN ? AND ?
         ORDER BY started_at DESC, observed_at DESC, label
@@ -122,7 +123,9 @@ def keyword_context(db, events, clock, stamp, region, selected_keyword, topic=""
         tokens = tuple(row["keyword"].split())
         if tokens and (len(tokens) > 1 or len(tokens[0]) >= 4 and tokens[0] not in STOP):
             terms[tokens[0]].append((tokens, identity))
-        if row["region"] == region and not any(item["keyword"] == row["keyword"] for item in regional):
+        trend_key = identity[:2]
+        if (region == "WW" or row["region"] == region) and trend_key not in seen:
+            seen.add(trend_key)
             regional.append(trend)
     related = defaultdict(list)
     postgres = getattr(db, "postgres", False)
@@ -156,7 +159,7 @@ def keyword_context(db, events, clock, stamp, region, selected_keyword, topic=""
                 if match_id not in matches or matches[match_id]["started_at"] < trend["started_at"]:
                     matches[match_id] = trend
             report_matches.append((report, ids))
-        if selected_keyword and (region, selected_keyword) not in matches:
+        if selected_keyword and (selected_region or region, selected_keyword) not in matches:
             del events[event["id"]]
             continue
         for report, ids in report_matches:
@@ -173,4 +176,10 @@ def keyword_context(db, events, clock, stamp, region, selected_keyword, topic=""
     if topic:
         relevant = topic_trend_keys(db, region, topic, since, until)
         regional = [trend for trend in regional if trend["keyword"] in relevant]
-    return regional[:16]
+    if region != "WW":
+        return regional[:16]
+    per_region = Counter()
+    def rank(trend):
+        per_region[trend["region"]] += 1
+        return per_region[trend["region"]]
+    return sorted(regional, key=rank)[:72]
