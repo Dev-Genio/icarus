@@ -10,8 +10,9 @@ export default defineConfig({
   plugins: canonical ? [{
     name: 'icarus-production-canonical',
     transformIndexHtml(html) {
-      return html.replace('<meta name="robots" content="noindex, follow" />',
-        `<meta name="robots" content="index, follow" />\n    <link rel="canonical" href="${canonical}" />\n    <meta property="og:url" content="${canonical}" />`);
+      return html.replaceAll('content="/icarus-social.jpg"', `content="${canonical}icarus-social.jpg"`)
+        .replace('<meta name="robots" content="noindex, follow" />',
+          `<meta name="robots" content="index, follow" />\n    <link rel="canonical" href="${canonical}" />\n    <meta property="og:url" content="${canonical}" />`);
     },
   }] : [],
   build: vercel ? {

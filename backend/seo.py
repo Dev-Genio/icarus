@@ -6,6 +6,8 @@ from xml.etree.ElementTree import Element, SubElement, tostring
 HOME_TITLE = "Icarus | Global Public Reactions"
 HOME_DESCRIPTION = "Explore world events on an interactive map and see public reactions, sentiment, and discussion sources."
 PRIVACY_DESCRIPTION = "Learn how Icarus handles browser preferences, visitor counts, and optional analytics."
+SOCIAL_IMAGE = "/icarus-social.jpg"
+SOCIAL_IMAGE_ALT = "Winged Icarus looking upward beside the Icarus wordmark."
 META_BLOCK = re.compile(r"<!-- seo:start -->.*?<!-- seo:end -->", re.DOTALL)
 PUBLIC_STORIES = """
     SELECT DISTINCT COALESCE(s.story_id,r.event_id) AS story_id
@@ -54,19 +56,26 @@ def page_html(template, origin, route, *, event=None, indexable=False):
     elif route.startswith("/events/"):
         title = "Event unavailable | Icarus"
     tags = [f"<title>{escape(title)}</title>"]
-    tags.extend(f'<meta name="{name}" content="{escape(value)}">' for name, value in {
+    metadata = {
         "description": description,
         "robots": "index, follow" if indexable else "noindex, follow",
-        "twitter:card": "summary",
+        "twitter:card": "summary_large_image" if origin else "summary",
         "twitter:title": title,
         "twitter:description": description,
-    }.items())
+    }
     open_graph = {"og:site_name": "Icarus", "og:type": kind, "og:title": title, "og:description": description}
     if origin:
         canonical = origin + route
         tags.append(f'<link rel="canonical" href="{escape(canonical)}">')
         open_graph["og:url"] = canonical
+        image = origin + SOCIAL_IMAGE
+        metadata.update({"twitter:image": image, "twitter:image:alt": SOCIAL_IMAGE_ALT})
+        open_graph.update({
+            "og:image": image, "og:image:type": "image/jpeg", "og:image:width": "1200",
+            "og:image:height": "630", "og:image:alt": SOCIAL_IMAGE_ALT,
+        })
     tags.extend(f'<meta property="{name}" content="{escape(value)}">' for name, value in open_graph.items())
+    tags.extend(f'<meta name="{name}" content="{escape(value)}">' for name, value in metadata.items())
     return META_BLOCK.sub(lambda _: "\n    ".join(tags), template).encode("utf-8")
 
 
