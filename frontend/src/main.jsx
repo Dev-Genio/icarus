@@ -544,7 +544,8 @@ function ReactionSummary({counts = {}, emotions = {}, total, pending = 0}) {
 function TrendStories({stories}) {
   const {t} = useLanguage();
   const [openId, setOpenId] = useState(null);
-  const activeId = openId ?? (stories.find(story => story.total > 0) ?? stories[0])?.id;
+  const ranked = useMemo(() => [...stories].sort((a, b) => b.total - a.total), [stories]);
+  const activeId = openId ?? ranked[0]?.id;
   const prefix = useId();
   return <section className="trend-stories" aria-labelledby={`${prefix}-heading`}>
     <div className="breakdown-title">
@@ -553,7 +554,7 @@ function TrendStories({stories}) {
     </div>
     {!stories.length && <p className="small-empty">{t('No linked headlines match the current filters.')}</p>}
     <ul className="trend-headlines">
-      {stories.map(story => {
+      {ranked.map(story => {
         const expanded = activeId === story.id;
         const breakdownId = `${prefix}-${story.id}`;
         return <li key={story.id}>
