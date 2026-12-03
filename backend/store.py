@@ -161,6 +161,7 @@ def initialize(path):
                 action TEXT NOT NULL, count INTEGER NOT NULL, PRIMARY KEY(page_id, action)
             );
             CREATE TABLE IF NOT EXISTS stats_sessions (token_hash TEXT PRIMARY KEY, expires_at TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS launch_alert_signups (email TEXT PRIMARY KEY NOT NULL, signed_up_at TEXT NOT NULL);
         """)
         if "last_seen" not in {row["name"] for row in db.execute("PRAGMA table_info(analytics_browser_counts)")}:
             db.execute("ALTER TABLE analytics_browser_counts ADD COLUMN last_seen TEXT")

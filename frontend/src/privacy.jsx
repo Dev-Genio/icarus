@@ -204,6 +204,10 @@ export function PrivacyPolicy({ openCookies }) {
       <button type="button" className="theme-toggle" onClick={openCookies}>Cookie settings</button>
     </section>
     <section>
+      <h2>Launch alerts</h2>
+      <p>If you sign up for a launch alert, Icarus stores the email address you provide to send the launch announcement. Signing up is optional and independent of your analytics choice. A setting in the current tab keeps the signup prompt from repeating.</p>
+    </section>
+    <section>
       <h2>Public sources</h2>
       <p>Icarus displays public news reports and reactions with links to their sources. External sites apply their own privacy policies when you visit them.</p>
     </section>

@@ -3,6 +3,7 @@ import { createRoot } from 'react-dom/client';
 import { geoDistance } from 'd3-geo';
 import EventMap, { tone } from './globe';
 import Icon from './icons';
+import LaunchAlert from './launch-alert';
 import { Language, LANGUAGES, initialLanguage, useDisplayLanguage, useLanguage } from './language';
 import { CookieNotice, PrivacyPolicy, useCookieSettings } from './privacy';
 import './styles.css';
@@ -430,7 +431,7 @@ function SourceDialog({ sources, mode, simulation, error, fetching, updatedAt, o
   </dialog>;
 }
 
-function App({ openCookies, rememberLanguage }) {
+function App({ openCookies, rememberLanguage, cookieNoticeOpen }) {
   const [hours, setHours] = useState('168');
   const [darkMode, setDarkMode] = useState(() => document.documentElement.dataset.theme === 'dark');
   const [filtersOpen, setFiltersOpen] = useState(false);
@@ -452,6 +453,7 @@ function App({ openCookies, rememberLanguage }) {
   const [focus, setFocus] = useState(null);
   const [revision, setRevision] = useState(0);
   const dialog = useRef(null);
+  const launchAlert = useRef(null);
   const mapPanel = useRef(null);
   const detail = useRef(null);
   const filters = useMemo(() => new URLSearchParams({ hours, reactions: reactionMode,
@@ -606,6 +608,8 @@ function App({ openCookies, rememberLanguage }) {
         </div>
         <div className="page-title">
           <h1><a href="/">Icarus<span className="wordmark-seal"><Icon name="wingSun" size={48}/></span></a></h1>
+          <button className="early-access-label" type="button" aria-haspopup="dialog"
+            onClick={() => launchAlert.current.showModal()}>{t('Early Access')}</button>
           <p>{simulation ? 'Live headlines with simulated reactions for testing.' : t('Explore world events and see how people are reacting.')}</p>
         </div>
         <div className="metrics">
@@ -716,6 +720,7 @@ function App({ openCookies, rememberLanguage }) {
     </footer>
     <SourceDialog dialog={dialog} simulation={simulation} error={error} fetching={fetching}
       updatedAt={data?.as_of} onRefresh={() => setRevision(id => id + 1)} mode={data?.mode} sources={data?.sources || []}/>
+    <LaunchAlert dialog={launchAlert} blocked={cookieNoticeOpen}/>
   </Language.Provider>;
 }
 
@@ -724,7 +729,7 @@ function Site() {
   return <>
     {location.pathname.replace(/\/$/, '') === '/privacy'
       ? <PrivacyPolicy openCookies={cookies.openCookies}/>
-      : <App openCookies={cookies.openCookies} rememberLanguage={cookies.rememberLanguage}/>}
+      : <App openCookies={cookies.openCookies} rememberLanguage={cookies.rememberLanguage} cookieNoticeOpen={cookies.noticeOpen}/>}
     {cookies.noticeOpen && <CookieNotice {...cookies}/>}
   </>;
 }

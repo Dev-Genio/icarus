@@ -21,6 +21,7 @@ from .analytics import CONSENT_COOKIE, MAX_BODY, VISITOR_COOKIE, count_browser, 
 from .demo import seed
 from .hosted_analytics import open_hosted_analytics
 from .keywords import REGIONS, key as keyword_key
+from .launch_alerts import save_signup, signup_email
 from .neon_store import PublicationUnavailable, open_public_data, publish, publish_loop
 from .polling import poll_loop, run_once
 from .public_reactions import REAL_PLATFORMS
@@ -120,15 +121,7 @@ def handler_for(path, mode, allow_simulation=False, neon_url=None):
                 self.document(stats.login_page(unavailable=True).encode(), "text/html", HTTPStatus.SERVICE_UNAVAILABLE,
                               False, private=True)
                 return
-            origin = self.headers.get("Origin")
-            try:
-                origin_url = urlsplit(origin) if origin else None
-                origin_matches = origin_url is None or (
-                    origin_url.scheme in {"https", "http"} and
-                    origin_url.netloc.lower() == self.headers.get("Host", "").lower())
-            except ValueError:
-                origin_matches = False
-            if self.headers.get("Sec-Fetch-Site") == "cross-site" or not origin_matches:
+            if not self.same_origin():
                 self.document(b"Forbidden", "text/plain", HTTPStatus.FORBIDDEN, False, private=True)
                 return
             token = ""
@@ -158,6 +151,43 @@ def handler_for(path, mode, allow_simulation=False, neon_url=None):
             self.send_header("Content-Length", "0")
             self.private_stats_headers()
             self.end_headers()
+
+        def same_origin(self):
+            if self.headers.get("Sec-Fetch-Site") == "cross-site":
+                return False
+            origin = self.headers.get("Origin")
+            try:
+                origin_url = urlsplit(origin) if origin else None
+                return origin_url is None or (
+                    origin_url.scheme in {"https", "http"} and
+                    origin_url.netloc.lower() == self.headers.get("Host", "").lower())
+            except ValueError:
+                return False
+
+        def launch_signup(self):
+            if not self.same_origin():
+                self.respond({"error": "Invalid signup origin."}, HTTPStatus.FORBIDDEN)
+                return
+            try:
+                length = int(self.headers.get("Content-Length", "0"))
+                if not 0 < length <= 1024 or self.headers.get_content_type() != "application/json":
+                    raise ValueError("Invalid signup body.")
+                if not hosted:
+                    self.connection.settimeout(5)
+                email = signup_email(json.loads(self.rfile.read(length)))
+            except (ValueError, OSError):
+                email = None
+            if not email:
+                self.respond({"error": "Enter a valid email address."}, HTTPStatus.BAD_REQUEST)
+                return
+            try:
+                with analytics_db(path) as db:
+                    save_signup(db, email)
+            except (psycopg.Error, OSError) as error:
+                logging.warning("Launch signup unavailable (%s).", type(error).__name__)
+                self.respond({"error": "Signups are temporarily unavailable."}, HTTPStatus.SERVICE_UNAVAILABLE)
+                return
+            self.respond({"ok": True})
 
         def public_document(self, path_info, head_only=False):
             origin = configured_origin
@@ -357,6 +387,9 @@ def handler_for(path, mode, allow_simulation=False, neon_url=None):
         def do_POST(self):
             url, _ = self.request_url()
             endpoint = url.path
+            if endpoint == "/api/launch-alerts":
+                self.launch_signup()
+                return
             if endpoint in {"/stats/login", "/stats/logout"}:
                 try:
                     self.stats_post(endpoint)
@@ -372,12 +405,8 @@ def handler_for(path, mode, allow_simulation=False, neon_url=None):
                 cookies = SimpleCookie(self.headers.get("Cookie", ""))
                 consent = cookies.get(CONSENT_COOKIE)
                 visitor = cookies.get(VISITOR_COOKIE)
-                origin = self.headers.get("Origin")
-                same_origin = (not origin or (
-                    urlsplit(origin).scheme in {"http", "https"}
-                    and urlsplit(origin).netloc.lower() == self.headers.get("Host", "").lower()))
-                if (not same_origin or self.headers.get("Sec-Fetch-Site") == "cross-site"
-                        or not consent or consent.value != ("essential" if count_only else "analytics") or not visitor):
+                if (not self.same_origin() or not consent
+                        or consent.value != ("essential" if count_only else "analytics") or not visitor):
                     self.send_error(HTTPStatus.FORBIDDEN)
                     return
                 length = int(self.headers.get("Content-Length", "0"))

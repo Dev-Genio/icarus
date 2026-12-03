@@ -29,6 +29,7 @@
     { "source": "/api/title-translations", "destination": "/api/index?__icarus_route=/api/title-translations" },
     { "source": "/api/events/:id/reactions", "destination": "/api/index?__icarus_route=/api/events/:id/reactions" },
     { "source": "/api/analytics", "destination": "/api/index?__icarus_route=/api/analytics" },
+    { "source": "/api/launch-alerts", "destination": "/api/index?__icarus_route=/api/launch-alerts" },
     { "source": "/api/analytics/visitor", "destination": "/api/index?__icarus_route=/api/analytics/visitor" }
   ]
 }
