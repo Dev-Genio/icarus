@@ -541,6 +541,43 @@ function ReactionSummary({counts = {}, emotions = {}, total, pending = 0}) {
   </div>;
 }
 
+function TrendStories({stories}) {
+  const {t} = useLanguage();
+  const [openId, setOpenId] = useState(null);
+  const activeId = openId ?? (stories.find(story => story.total > 0) ?? stories[0])?.id;
+  const prefix = useId();
+  return <section className="trend-stories" aria-labelledby={`${prefix}-heading`}>
+    <div className="breakdown-title">
+      <h3 id={`${prefix}-heading`}>{t('Linked headlines')}</h3>
+      <span>{number.format(stories.length)} {t('stories')}</span>
+    </div>
+    {!stories.length && <p className="small-empty">{t('No linked headlines match the current filters.')}</p>}
+    <ul className="trend-headlines">
+      {stories.map(story => {
+        const expanded = activeId === story.id;
+        const breakdownId = `${prefix}-${story.id}`;
+        return <li key={story.id}>
+          <button className="trend-headline" type="button" aria-expanded={expanded} aria-controls={breakdownId}
+            onClick={() => setOpenId(expanded ? '' : story.id)}>
+            <span className="trend-headline-text">
+              <strong>{story.display_title ?? story.title}</strong>
+              <small>{story.publisher} · {number.format(story.total)} {t('reactions')}</small>
+            </span>
+            <span className="trend-expand" aria-hidden="true">{expanded ? '−' : '+'}</span>
+          </button>
+          <div id={breakdownId} className="trend-headline-breakdown" hidden={!expanded}>
+            {expanded && <>
+              {story.total > 0 ? <ReactionSummary counts={story.counts} emotions={story.emotions} total={story.total} pending={story.pending}/>
+                : <p className="small-empty">{t('No collected public reactions match these filters.')}</p>}
+              <a href={eventPath(story.id)}>{t('Open story')}</a>
+            </>}
+          </div>
+        </li>;
+      })}
+    </ul>
+  </section>;
+}
+
 function PublicHashtags({data, loading, error, input, onInput, region, onRegion, onTag}) {
   const {t} = useLanguage();
   return <section className="panel public-hashtags">
@@ -893,10 +930,13 @@ function App({ openCookies, rememberLanguage, cookieNoticeOpen }) {
           region={region} selected={trend} selectedRegion={trendRegion || region} changeRegion={value => selectTrend(value, '')}
           selectTrend={selectTrend} loading={loading} topic={topic} hours={hours}/>
           : <p className="small-empty">{t('Search trends are available with live data.')}</p>}
-        {trend && snapshot?.trend_reactions && <section className="trend-reaction-panel">
-          <h3>{t('Reactions across linked stories')}</h3>
-          <ReactionSummary {...snapshot.trend_reactions}/>
-        </section>}
+        {trend && snapshot?.trend_reactions && <div className="trend-reaction-panel">
+          <section>
+            <h3>{t('Reactions across linked stories')}</h3>
+            <ReactionSummary {...snapshot.trend_reactions}/>
+          </section>
+          <TrendStories key={`${trendRegion || region}:${trend}`} stories={snapshot.events ?? []}/>
+        </div>}
       </div>}
       <section className="view-controls" id="view-controls" aria-label={t('View filters')} hidden={!filtersOpen}>
         <div className="control-section scope-section">
