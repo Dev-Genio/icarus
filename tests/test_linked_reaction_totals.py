@@ -28,6 +28,9 @@ class LinkedReactionTotalsTests(unittest.TestCase):
         self.assertEqual(set(result["story_ids"]), {"news-1", "news-2"})
         self.assertEqual(result["selected"]["count"], 1)
         self.assertEqual(result["linked_story_reactions"]["total"], 3)
+        self.assertEqual(result["tags"][0]["reaction_count"], 3)
+        self.assertEqual(result["selected"]["regions"], [("India", 3)])
+        self.assertEqual(result["markers"][0]["count"], 3)
 
     def test_matching_report_outside_preview_still_links_trend(self):
         clock = now()

@@ -24,6 +24,33 @@ def reaction_identity(row):
     return row["platform"], row["source_id"]
 
 
+def story_reaction_index(db, rows, story_ids, hours):
+    by_story = defaultdict(set)
+    if not story_ids:
+        return by_story
+    if len(rows) > SCAN_LIMIT:
+        window, times = reaction_window(hours, stamp(now() - timedelta(hours=hours)))
+        postgres = getattr(db, "postgres", False)
+        scope = "id=ANY(?)" if postgres else "id IN (" + ",".join("?" for _ in story_ids) + ")"
+        params = [list(story_ids)] if postgres else sorted(story_ids)
+        rows = db.execute(f"""
+            WITH selected_stories AS (SELECT id FROM events WHERE {scope}),
+                 members AS (
+                     SELECT id AS story_id, id AS event_id FROM selected_stories
+                     UNION
+                     SELECT chosen.id, s.event_id FROM selected_stories chosen
+                     JOIN event_stories s ON s.story_id=chosen.id
+                 )
+            SELECT m.story_id,r.platform,r.source_id FROM members m
+            JOIN reactions r ON r.event_id=m.event_id
+            WHERE {window} AND r.analysis_method!='excluded'
+        """, [*params, *times])
+    for row in rows:
+        if row["story_id"] in story_ids:
+            by_story[row["story_id"]].add(reaction_identity(row))
+    return by_story
+
+
 def hashtag_topics(db, hours, query="", selected="", region="", topic="", *, auto_select=True, require_detailed=False):
     postgres = getattr(db, "postgres", False)
     source = "to_jsonb(r)->>'hashtags'" if postgres else "r.source_text"
@@ -72,21 +99,38 @@ def hashtag_topics(db, hours, query="", selected="", region="", topic="", *, aut
         distinct.setdefault(reaction_identity(row), row)
     matches = list(distinct.values())
 
-    def summary(tag):
-        by_region = {(row["region"], reaction_identity(row)) for row in scoped[tag] if row["region"]}
-        related = Counter(name for name, _ in by_region)
-        return {"id": tag, "label": labels[tag], "count": unique_counts[tag], "regions": related.most_common(4)}
+    displayed = list(dict.fromkeys([*ranked[:36], *([selected] if selected else [])]))
+    story_ids = {row["story_id"] for tag in displayed for row in scoped[tag]}
+    indexed = story_reaction_index(db, rows, story_ids, hours)
 
+    def union_count(stories):
+        result = set()
+        for story in stories:
+            result.update(indexed[story])
+        return len(result)
+
+    summaries = {}
     markers = []
-    for tag in dict.fromkeys([*ranked[:24], *([selected] if selected else [])]):
-        located = defaultdict(list)
+    for tag in displayed:
+        stories = {row["story_id"] for row in scoped[tag]}
+        regional_stories = defaultdict(set)
+        regional_pins = {}
         for row in scoped[tag]:
-            if row["lat"] is not None and row["lon"] is not None and row["region"]:
-                located[row["region"]].append(row)
-        for name, group in sorted(located.items(), key=lambda item: -len(item[1]))[:3]:
-            marker = group[0]
-            markers.append(dict(tag=tag, title="#" + labels[tag], region=name,
-                                lat=marker["lat"], lon=marker["lon"], count=len({reaction_identity(row) for row in group})))
+            if not row["region"]:
+                continue
+            regional_stories[row["region"]].add(row["story_id"])
+            if row["lat"] is not None and row["lon"] is not None:
+                regional_pins.setdefault(row["region"], row)
+        regional_counts = sorted(
+            ((name, union_count(ids)) for name, ids in regional_stories.items()),
+            key=lambda item: (-item[1], item[0]))
+        summaries[tag] = {"id": tag, "label": labels[tag], "count": unique_counts[tag],
+                          "reaction_count": union_count(stories), "regions": regional_counts[:4]}
+        if tag in ranked[:24] or tag == selected:
+            for name, count in [(name, count) for name, count in regional_counts if name in regional_pins][:3]:
+                marker = regional_pins[name]
+                markers.append(dict(tag=tag, title="#" + labels[tag], region=name,
+                                    lat=marker["lat"], lon=marker["lon"], count=count))
 
     def counts(rows):
         reviewed = [row for row in rows if row["context_reviewed"] or
@@ -115,8 +159,8 @@ def hashtag_topics(db, hours, query="", selected="", region="", topic="", *, aut
         "linked_story_reactions": linked_story_reactions,
         "sentiments": overall["counts"],
         "pending": overall["pending"],
-        "tags": [summary(tag) for tag in ranked[:36]],
-        "selected": summary(selected) if selected else None,
+        "tags": [summaries[tag] for tag in ranked[:36]],
+        "selected": summaries.get(selected),
         "regions": sorted(regions),
         "markers": markers,
         "story_ids": [story["id"] for story in linked],

@@ -684,14 +684,14 @@ function PublicHashtags({data, loading, error, hours, region, onRegion, onTag, e
     {data && !data.tags.length && <p className="small-empty">{t('No hashtags match this search and time range.')}</p>}
     {data?.tags.length > 0 && <HorizontalScroll as="nav" className="discovery-choices" label={t('Hash Tags')}>
       {data.tags.map(item => <button type="button" key={item.id} aria-pressed={item.id === data.selected?.id}
-        onClick={() => onTag(item.id === data.selected?.id ? '' : item.id)}><strong>#{item.label}</strong><small>{number.format(item.count)} {t('hashtag matches')}</small></button>)}
+        onClick={() => onTag(item.id === data.selected?.id ? '' : item.id)}><strong>#{item.label}</strong><small>{number.format(item.reaction_count)} {t('reactions')}</small></button>)}
     </HorizontalScroll>}
     {data?.selected && <div className="hashtag-mode-grid">
       <section aria-label={t('Emotion breakdown')}>
         <h3>#{data.selected.label}</h3>
         {!!data.selected.regions?.length && <nav className="topic-nav" aria-label={t('Linked story regions')}>
           {data.selected.regions.map(([name, count]) => <button type="button" key={name}
-            aria-pressed={name === region} onClick={() => onRegion(name === region ? '' : name)}>{name} · {number.format(count)}</button>)}
+            aria-pressed={name === region} onClick={() => onRegion(name === region ? '' : name)}>{name} · {number.format(count)} {t('reactions')}</button>)}
         </nav>}
         <p className="small-empty">{t('All reactions across linked stories, counted once.')} {' '}
           {t('{n} explicit hashtag matches', {n: number.format(data.selected.count)})}</p>
