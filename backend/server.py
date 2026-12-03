@@ -7,6 +7,7 @@ import os
 import re
 import tempfile
 import threading
+from datetime import datetime, timedelta
 from functools import partial
 from http import HTTPStatus
 from http.cookies import CookieError, SimpleCookie
@@ -33,7 +34,22 @@ from .store import Person, database, event_reactions, initialize, now, snapshot,
 from .story_list import PAGE_SIZES, story_page
 
 ROOT = Path(__file__).resolve().parent.parent
+
+
 EVENT_ROUTE = re.compile(r"/events/([a-z0-9-]{1,80})/?")
+
+
+def collector_health(last_write):
+    if not last_write:
+        return {"state": "disconnected", "last_write": None}
+    age = now() - datetime.fromisoformat(last_write)
+    if age > timedelta(hours=2):
+        state = "disconnected"
+    elif age > timedelta(minutes=5):
+        state = "degraded"
+    else:
+        state = "connected"
+    return {"state": state, "last_write": last_write}
 
 
 def handler_for(path, mode, allow_simulation=False, neon_url=None):
@@ -381,8 +397,11 @@ def handler_for(path, mode, allow_simulation=False, neon_url=None):
                                 trend_regions=REGIONS | {row["region"]: REGIONS.get(row["region"], row["region"])
                                                          for row in db.execute("SELECT DISTINCT region FROM regional_trends")},
                                 visitors=visitors)
-                    if getattr(db, "postgres", False):
-                        data["as_of"] = db.as_of
+                    publication = db.as_of if getattr(db, "postgres", False) else None
+                    if publication:
+                        data["as_of"] = publication
+                    if mode == "live" and not simulate:
+                        data["collector"] = collector_health(publication)
                     self.respond(data)
                 elif url.path.startswith("/api/events/") and url.path.endswith("/reactions"):
                     event_id = unquote(url.path[len("/api/events/"):-len("/reactions")])

@@ -969,7 +969,7 @@ body:has(.source-dialog[open]) { overflow: hidden; }
 .source-dialog li div span { display: block; color: var(--muted); margin-top: 3px; font-size: .875rem; }
 .source-state { color: var(--neutral); font-size: .875rem; font-weight: 650; }
 .source-state.connected { color: var(--positive); }
-.source-state.error { color: var(--negative); }
+.source-state.error, .source-state.disconnected { color: var(--negative); }
 
 .view-controls {
   display: grid;

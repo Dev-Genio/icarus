@@ -408,7 +408,10 @@ function EventList({ filters, selected, onSelect, searching, waitingForSearch, r
   </section>;
 }
 
-function SourceDialog({ sources, mode, simulation, error, fetching, updatedAt, onRefresh, dialog }) {
+const COLLECTOR_STATES = { connected: 'Connected', degraded: 'Degraded', disconnected: 'Disconnected' };
+const publicationDate = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+
+function SourceDialog({ sources, mode, simulation, error, fetching, updatedAt, collector, onRefresh, dialog }) {
   const { t } = useLanguage();
   const status = error ? t('Connection interrupted') : fetching ? t('Updating…')
     : updatedAt ? t('Updated {time}', { time: time(updatedAt) }) : t('Connecting…');
@@ -424,9 +427,18 @@ function SourceDialog({ sources, mode, simulation, error, fetching, updatedAt, o
       </div>
       {simulation && <p className="simulation-description">Publisher headlines are live. Reactions are generated examples for testing.</p>}
       {mode === 'demo' ? <p>Sample events and reactions are fictional. Live sources are configured in the Python collector.</p> :
-        !sources.length ? <p>The collector has yet to report source status.</p> :
-        <ul>{sources.map(source => <li key={source.source}><div><strong>{source.source}</strong><span>{source.detail}</span></div>
-          <span className={`source-state ${source.state}`}>{capitalize(source.state)}</span></li>)}</ul>}
+        !collector && !sources.length ? <p>The collector has yet to report source status.</p> :
+        <ul>
+          {collector && <li className="collector-health">
+            <div><strong>{t('Mac mini collector')}</strong>
+              <span>{collector.last_write
+                ? t('Last Neon write: {time}', { time: publicationDate.format(new Date(collector.last_write)) })
+                : t('No confirmed Neon write')}</span></div>
+            <span className={`source-state ${collector.state}`}>{t(COLLECTOR_STATES[collector.state])}</span>
+          </li>}
+          {sources.map(source => <li key={source.source}><div><strong>{source.source}</strong><span>{source.detail}</span></div>
+            <span className={`source-state ${source.state}`}>{capitalize(source.state)}</span></li>)}
+        </ul>}
     </div>
   </dialog>;
 }
@@ -721,7 +733,8 @@ function App({ openCookies, rememberLanguage, cookieNoticeOpen }) {
       </nav>
     </footer>
     <SourceDialog dialog={dialog} simulation={simulation} error={error} fetching={fetching}
-      updatedAt={data?.as_of} onRefresh={() => setRevision(id => id + 1)} mode={data?.mode} sources={data?.sources || []}/>
+      updatedAt={data?.as_of} collector={data?.collector} onRefresh={() => setRevision(id => id + 1)}
+      mode={data?.mode} sources={data?.sources || []}/>
     <LaunchAlert dialog={launchAlert} blocked={cookieNoticeOpen}/>
   </Language.Provider>;
 }
