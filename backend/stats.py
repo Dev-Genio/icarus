@@ -44,28 +44,7 @@ def cookie_header(token, *, secure):
 PAGE = """<!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex, nofollow">
 <link rel="icon" href="/favicon.svg?v=2"><title>Visitor statistics | Icarus</title>
-<style>
-:root{color-scheme:dark;--canvas:#16130f;--panel:#201a14;--ink:#f6e7ce;--muted:#c4b396;--gold:#e4b966;--rule:#7d6546;--bar:#b88948}
-*{box-sizing:border-box} body{margin:0;background:var(--canvas);color:var(--ink);font:1rem/1.45 system-ui,sans-serif}
-main{width:min(1100px,calc(100% - 32px));margin:36px auto 48px} a{color:var(--gold);text-underline-offset:4px}
-header,.toolbar{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}
-header{padding-bottom:12px;border-bottom:2px solid var(--gold)} .brand{font:bold 1.45rem Georgia,serif;text-decoration:none}
-h1,h2{margin:0;font-family:Georgia,serif} h1{font-size:clamp(2rem,5vw,3.5rem);line-height:1.1} h2{font-size:1.25rem}
-p{color:var(--muted);margin:8px 0 0} .toolbar{margin:20px 0 14px} .periods{display:flex;gap:6px;flex-wrap:wrap}
-button,.periods a,input{color:var(--ink);background:var(--panel);border:1px solid var(--rule);padding:9px 12px;font:inherit}
-button,.periods a{cursor:pointer} .periods a{text-decoration:none} .periods a[aria-current]{background:var(--gold);color:var(--canvas);border-color:var(--gold)}
-:focus-visible{outline:2px solid var(--gold);outline-offset:3px} .metrics,.grid{display:grid;gap:10px;margin:0 0 12px}
-.metrics{grid-template-columns:repeat(auto-fit,minmax(145px,1fr))} .grid{grid-template-columns:repeat(auto-fit,minmax(min(100%,275px),1fr))}
-section,.stat{border:1px solid var(--rule);padding:14px;background:var(--panel);min-width:0} .stat dt{color:var(--muted);font-size:.84rem}
-.stat dd{margin:2px 0 0;color:var(--gold);font:bold 1.8rem Georgia,serif;font-variant-numeric:tabular-nums}
-.timeline{margin-bottom:12px} .timeline ol{display:grid;gap:5px;list-style:none;margin:14px 0 0;padding:0}
-.timeline li{display:grid;grid-template-columns:3.6rem minmax(0,1fr) 3rem;gap:8px;align-items:center;font-size:.8rem}
-.timeline .track{height:8px;background:#3c3125} .fill{display:block;height:100%;background:var(--bar)} .count{text-align:right;font-variant-numeric:tabular-nums}
-table{border-collapse:collapse;width:100%;margin-top:8px;font-size:.9rem} th,td{padding:5px 0;border-bottom:1px solid #73563863}
-th{text-align:left;font-weight:500;overflow-wrap:anywhere} td{text-align:right;white-space:nowrap;padding-left:10px;font-variant-numeric:tabular-nums}
-.login{max-width:460px;margin:44px auto} .login form{display:grid;gap:9px;margin-top:16px} .login button{justify-self:start;color:var(--canvas);background:var(--gold)}
-.login input{width:100%} .error{color:#ffb99e}
-</style></head><body><main><!-- content --></main></body></html>"""
+<link rel="stylesheet" href="/stats.css"></head><body><main><!-- content --></main></body></html>"""
 
 
 def login_page(error=False, unavailable=False):
@@ -76,17 +55,51 @@ def login_page(error=False, unavailable=False):
     if unavailable:
         message = '<p class="error" role="alert">Statistics are temporarily unavailable.</p>'
         form = ''
-    return PAGE.replace("<!-- content -->", f'<section class="login"><h1>Visitor statistics</h1>{message}{form}</section>')
+    return PAGE.replace("<!-- content -->", f'<section class="login"><a class="brand" href="/">Icarus</a><h1>Visitor statistics</h1>{message}{form}</section>')
 
 
-def count_panel(title, values):
+def count_panel(title, values, *, show_shares=False):
+    pairs = list(values.items())
+    total = sum(values.values()) or 1
     rendered = []
-    for label, value in list(values.items())[:12]:
-        text = escape(label.replace("_", " ") or "Unknown")
-        rendered.append(f'<tr><th scope="row">{text}</th><td>{value:,}</td></tr>')
+    for label, value in pairs[:12]:
+        label = label.replace("_", " ") or "Unknown"
+        if title == "Clicks and changes":
+            label = label.capitalize()
+        label = escape(label)
+        share = f'<span class="row-share">{value/total:.0%}</span>' if show_shares else ''
+        bar = f'<span class="row-bar" aria-hidden="true" style="--share:{value/total:.2%}"></span>' if show_shares else ''
+        rendered.append(f'<tr><th scope="row">{label}{bar}</th><td>{value:,}{share}</td></tr>')
     rows = ''.join(rendered)
     content = f'<table aria-label="{title}"><tbody>{rows}</tbody></table>' if rows else '<p>No data for this period.</p>'
-    return f'<section><h2>{title}</h2>{content}</section>'
+    return f'<section class="breakdown"><h2>{title}</h2>{content}</section>'
+
+
+def daily_chart(dates, counts):
+    maximum = max([0, *counts.values()])
+    scale = max(4, (maximum + 3) // 4 * 4)
+    columns, rows = [], []
+    for index, day in enumerate(dates):
+        value = counts.get(day.isoformat(), 0)
+        label = f"{day.day} {day:%b}"
+        percent = value / scale
+        tick = (index in {0, len(dates) - 1} or len(dates) <= 7
+                or index < len(dates) - 3 and index % (4 if len(dates) == 14 else 7) == 0)
+        date_label = f'<span class="axis-date">{label}</span>' if tick else ''
+        columns.append(f'<div class="chart-day" title="{label} · {value:,}" style="--height:{percent:.2%}">'
+                       f'<span class="chart-bar"></span>{date_label}</div>')
+        rows.append(f'<tr><th scope="row"><time datetime="{day.isoformat()}">{label}</time></th><td>{value:,}</td></tr>')
+    ticks = ''.join(f'<span>{value:,}</span>' for value in range(scale, -1, -(scale // 4)))
+    peak_label = f'Peak day <strong>{maximum:,}</strong>' if maximum else 'No visits yet'
+    chart_class = "chart chart-compact" if len(dates) > 7 else "chart"
+    return f"""<section class="timeline">
+      <div class="chart-heading"><div><h2>Daily unique browsers</h2><p>Dates use UTC.</p></div><p class="chart-peak">{peak_label}</p></div>
+      <div class="{chart_class}" aria-hidden="true"><div class="chart-axis">{ticks}</div>
+        <div class="chart-plot" style="--days:{len(dates)}">{''.join(columns)}</div></div>
+      <details class="chart-values"><summary>View daily counts</summary>
+        <table aria-label="Daily unique browsers"><tbody>{''.join(rows)}</tbody></table>
+      </details>
+    </section>"""
 
 
 def dashboard(db, days):
@@ -97,33 +110,41 @@ def dashboard(db, days):
     counts = {row["day"]: row["total"] for row in db.execute("""
         SELECT day, count(*) AS total FROM analytics_browser_counts WHERE day BETWEEN ? AND ? GROUP BY day
     """, (dates[0].isoformat(), dates[-1].isoformat()))}
-    maximum = max([1, *counts.values()])
-    bars = []
-    for day in dates:
-        count = counts.get(day.isoformat(), 0)
-        bars.append(f'<li><time datetime="{day.isoformat()}">{day:%d %b}</time>'
-                    f'<span class="track" aria-hidden="true"><span class="fill" style="width:{count/maximum:.2%}"></span></span>'
-                    f'<span class="count">{count:,}</span></li>')
     average_seconds = report["average_visible_seconds_per_visit"]
     metrics = (
-        ("Visitors today (IST)", f'{traffic["today"]:,}'), ("Lifetime browsers (est.)", f'{traffic["lifetime"]:,}'),
         ("Unique browsers", f'{report["unique_browsers"]:,}'), ("Visits", f'{report["visits"]:,}'),
         ("Page loads", f'{report["page_loads"]:,}'), ("Avg. visible time", f'{average_seconds//60}m {average_seconds%60:02d}s'),
     )
     cards = ''.join(f'<div class="stat"><dt>{label}</dt><dd>{value}</dd></div>' for label, value in metrics)
     periods = ' '.join(f'<a href="/stats?days={period}"' + (' aria-current="page"' if int(period) == days else '')
                        + f'>{period} days</a>' for period in sorted(PERIODS, key=int))
-    panels = ''.join(count_panel(title, values) for title, values in (
-        ("Traffic sources", report["referrers"]), ("Clicks and changes", report["clicks_and_changes"]),
+    profiles = ''.join(count_panel(title, values) for title, values in (
         ("Languages", report["languages"]), ("Time zones", report["timezones"]),
         ("Viewport sizes", report["viewport_sizes"]),
-        ("Required-only language preferences", report["required_only_preferences"]["languages"]),
-        ("Required-only time zones", report["required_only_preferences"]["timezones"]),
     ))
-    body = f"""<header><a class="brand" href="/">Icarus</a><form action="/stats/logout" method="post">
-    <button type="submit">Sign out</button></form></header>
-    <div class="toolbar"><h1>Visitor statistics</h1><nav class="periods" aria-label="Reporting period">{periods}</nav></div>
+    preferences = ''.join(count_panel(title, values) for title, values in (
+        ("Languages", report["required_only_preferences"]["languages"]),
+        ("Time zones", report["required_only_preferences"]["timezones"]),
+    ))
+    body = f"""<header class="masthead"><a class="brand" href="/"><img src="/favicon.svg?v=2" alt="">Icarus</a>
+      <form action="/stats/logout" method="post"><button type="submit">Sign out</button></form></header>
+    <section class="hero" aria-labelledby="stats-heading">
+      <div class="hero-copy"><h1 id="stats-heading">Visitor<br> statistics</h1>
+      <nav class="periods" aria-label="Reporting period">{periods}</nav></div>
+      <dl class="hero-numbers">
+        <div><dt>Visitors today <span>(IST)</span></dt><dd>{traffic['today']:,}</dd></div>
+        <div class="lifetime"><dt>Lifetime browsers (est.)</dt><dd>{traffic['lifetime']:,}</dd></div>
+      </dl>
+    </section>
     <dl class="metrics">{cards}</dl>
-    <section class="timeline"><h2>Daily unique browsers</h2><p>Dates use UTC.</p><ol>{''.join(bars)}</ol></section>
-    <div class="grid">{panels}</div><p>Browser counts include Required Only. Engagement and traffic breakdowns use optional analytics.</p>"""
+    <div class="overview">{daily_chart(dates, counts)}
+      {count_panel("Traffic sources", report["referrers"], show_shares=True)}</div>
+    <div class="details">
+      {count_panel("Clicks and changes", report["clicks_and_changes"], show_shares=True)}
+      <div class="profiles">{profiles}
+        <details class="preferences"><summary>Required-only preferences</summary>
+          <div class="preference-grid">{preferences}</div></details>
+      </div>
+    </div>
+    <p class="measurement-note">Browser counts include Required Only. Engagement and traffic breakdowns use optional analytics.</p>"""
     return PAGE.replace("<!-- content -->", body)
