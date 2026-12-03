@@ -17,7 +17,6 @@
     { "source": "/assets/icarus.css", "headers": [{ "key": "Cache-Control", "value": "public, max-age=0, must-revalidate" }] }
   ],
   "rewrites": [
-    { "source": "/", "destination": "/api/index?__icarus_route=/" },
     { "source": "/privacy", "destination": "/api/index?__icarus_route=/privacy" },
     { "source": "/events/:id", "destination": "/api/index?__icarus_route=/events/:id" },
     { "source": "/robots.txt", "destination": "/api/index?__icarus_route=/robots.txt" },

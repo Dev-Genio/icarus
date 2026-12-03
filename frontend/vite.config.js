@@ -1,8 +1,20 @@
 import { defineConfig } from 'vite';
 
+const vercel = process.env.ICARUS_VERCEL_BUILD === '1';
+const productionHost = process.env.VERCEL_PROJECT_PRODUCTION_URL;
+const canonical = vercel && process.env.VERCEL_ENV === 'production' &&
+  /^[a-z0-9.-]+$/i.test(productionHost ?? '') ? `https://${productionHost}/` : null;
+
 export default defineConfig({
   server: { proxy: { '/api': 'http://127.0.0.1:8000' } },
-  build: process.env.ICARUS_VERCEL_BUILD === '1' ? {
+  plugins: canonical ? [{
+    name: 'icarus-production-canonical',
+    transformIndexHtml(html) {
+      return html.replace('<meta name="robots" content="noindex, follow" />',
+        `<meta name="robots" content="index, follow" />\n    <link rel="canonical" href="${canonical}" />`);
+    },
+  }] : [],
+  build: vercel ? {
     rollupOptions: {
       output: {
         entryFileNames: 'assets/icarus.js',
