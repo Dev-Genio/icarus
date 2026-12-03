@@ -26,7 +26,7 @@ def hashtag_topics(db, hours, query="", selected="", region="", topic=""):
     window, params = reaction_window(hours, stamp(now() - timedelta(hours=hours)))
     rows = db.execute(f"""
         SELECT r.platform,r.source_id,r.posted_at,r.reaction,r.url,r.emotion,r.sentiment,r.context_reviewed,r.analysis_method,
-               COALESCE(s.story_id,r.event_id) AS story_id,e.title,e.summary,e.location,e.lat,e.lon,COALESCE(n.topic,e.category) AS category,{source} AS tag_source
+               COALESCE(s.story_id,r.event_id) AS story_id,e.title,e.publisher,e.summary,e.location,e.lat,e.lon,COALESCE(n.topic,e.category) AS category,{source} AS tag_source
         FROM reactions r
         LEFT JOIN event_stories s ON s.event_id=r.event_id
         JOIN events e ON e.id=COALESCE(s.story_id,r.event_id)
@@ -78,17 +78,37 @@ def hashtag_topics(db, hours, query="", selected="", region="", topic=""):
             markers.append(dict(tag=tag, title="#" + labels[tag], region=name,
                                 lat=marker["lat"], lon=marker["lon"], count=len(group)))
 
-    reviewed = [row for row in matches if row["context_reviewed"] or row["analysis_method"] in {"sample", "curated_sample"}]
+    def counts(rows):
+        reviewed = [row for row in rows if row["context_reviewed"] or
+                    row["analysis_method"] in {"sample", "curated_sample"}]
+        return {
+            "counts": dict(Counter(row["sentiment"] for row in reviewed)),
+            "pending": len(rows) - len(reviewed),
+            "emotions": dict(Counter(row["emotion"] for row in rows if row["emotion"])),
+        }
+
+    def sample(row):
+        return {field: row[field] for field in ("platform", "story_id", "title", "posted_at", "reaction", "url", "emotion", "region")}
+
+    grouped_stories = defaultdict(list)
+    for row in matches:
+        grouped_stories[row["story_id"]].append(row)
+    linked = []
+    for story_id, group in sorted(grouped_stories.items(), key=lambda item: -len(item[1]))[:120]:
+        linked.append(dict(id=story_id, title=group[0]["title"], publisher=group[0]["publisher"],
+                           total=len(group), reactions=[sample(row) for row in group[:8]], **counts(group)))
+
+    overall = counts(matches)
     return {
-        "sentiments": dict(Counter(row["sentiment"] for row in reviewed)),
-        "pending": len(matches) - len(reviewed),
+        "sentiments": overall["counts"],
+        "pending": overall["pending"],
         "tags": [summary(tag) for tag in ranked[:36]],
         "selected": summary(selected) if selected else None,
         "regions": sorted(regions),
         "markers": markers,
-        "story_ids": list(dict.fromkeys(row["story_id"] for row in matches))[:120],
-        "emotions": dict(Counter(row["emotion"] for row in matches if row["emotion"])),
-        "reactions": [{field: row[field] for field in ("platform", "story_id", "title", "posted_at", "reaction", "url", "emotion", "region")}
-                      for row in matches[:20]],
+        "story_ids": [story["id"] for story in linked],
+        "emotions": overall["emotions"],
+        "reactions": [sample(row) for row in matches[:20]],
+        "linked_stories": linked,
         "sampled": len(rows) > SCAN_LIMIT,
     }

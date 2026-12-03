@@ -1195,3 +1195,9 @@ body:has(.source-dialog[open]) { overflow: hidden; }
   .discovery-panel .hashtag-mode-grid, .discovery-panel .trend-reaction-panel { grid-template-columns: 1fr; }
   .discovery-choices { grid-auto-columns: minmax(126px, 1fr); }
 }
+
+.linked-story-reactions { border-top: 1px solid var(--discovery-rail); margin-top: 11px; padding-top: 9px; }
+.linked-story-reactions h4 { margin: 0; font-size: .87rem; }
+.linked-story-reactions li { border: 0; border-bottom: 1px solid var(--row-line); }
+.linked-story-reactions li:last-child { border-bottom: 0; }
+.linked-story-reactions p { margin: 0 0 3px; overflow-wrap: anywhere; }

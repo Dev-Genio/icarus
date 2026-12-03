@@ -561,7 +561,7 @@ function ReactionSummary({counts = {}, emotions = {}, total, pending = 0}) {
   </div>;
 }
 
-function TrendStories({stories}) {
+function LinkedHeadlines({stories}) {
   const {t} = useLanguage();
   const [openId, setOpenId] = useState(null);
   const [visible, setVisible] = useState(5);
@@ -594,6 +594,22 @@ function TrendStories({stories}) {
             {expanded && <>
               {story.total > 0 ? <ReactionSummary counts={story.counts} emotions={story.emotions} total={story.total} pending={story.pending}/>
                 : <p className="small-empty">{t('No collected public reactions match these filters.')}</p>}
+              {!!story.reactions?.length && <section className="linked-story-reactions">
+                <div className="breakdown-title"><h4>{t('Matching posts and comments')}</h4>
+                  {story.reactions.length < story.total && <span>{t('Latest {n}', {n: number.format(story.reactions.length)})}</span>}
+                </div>
+                <ul className="report-list">
+                  {story.reactions.map((row, index) => {
+                    const url = external(row.url);
+                    const source = PLATFORM[row.platform] ?? row.platform;
+                    return <li key={`${row.posted_at}-${index}`}>
+                      <p>{row.reaction}</p>
+                      <span>{url ? <a href={url} target="_blank" rel="noreferrer">{source}</a> : source}
+                        {row.emotion && ` · ${emotionLabel(row.emotion, t)}`}</span>
+                    </li>;
+                  })}
+                </ul>
+              </section>}
               <a href={eventPath(story.id)}>{t('Open story')}</a>
             </>}
           </div>
@@ -627,20 +643,7 @@ function PublicHashtags({data, loading, error, hours, region, onRegion, onTag}) 
         <p className="small-empty">{t('Regions describe linked story locations. Emotions describe the whole reaction.')}</p>
         <ReactionSummary counts={data.sentiments} emotions={data.emotions} total={data.selected.count} pending={data.pending}/>
       </section>
-      <section>
-        <h3>{t('Posts and comments')}</h3>
-        <ul className="report-list tag-reaction-list">
-          {data.reactions.map((row, index) => {
-            const href = external(row.url);
-            return <li key={`${row.posted_at}-${index}`}>
-              <a href={eventPath(row.story_id)}>{row.title}</a>
-              <p>{row.reaction}</p>
-              <span>{href ? <a href={href} target="_blank" rel="noreferrer">{PLATFORM[row.platform] ?? row.platform}</a> : (PLATFORM[row.platform] ?? row.platform)}
-                {row.region && ` · ${row.region}`}{row.emotion && ` · ${emotionLabel(row.emotion, t)}`}</span>
-            </li>;
-          })}
-        </ul>
-      </section>
+      <LinkedHeadlines key={`${region}:${data.selected.id}`} stories={data.linked_stories ?? []}/>
     </div>}
     {data?.sampled && <p className="small-empty">{t('Showing hashtags from the latest 10,000 reactions in this time range.')}</p>}
   </section>;
@@ -959,7 +962,7 @@ function App({ openCookies, rememberLanguage, cookieNoticeOpen }) {
             <h3 className="discovery-column-heading">{t('Reactions across linked stories')}</h3>
             <ReactionSummary {...snapshot.trend_reactions}/>
           </section>
-          <TrendStories key={`${trendRegion || region}:${trend}`} stories={snapshot.events ?? []}/>
+          <LinkedHeadlines key={`${trendRegion || region}:${trend}`} stories={snapshot.events ?? []}/>
         </div>}
       </div>}
       <section className="view-controls" id="view-controls" aria-label={t('View filters')} hidden={!filtersOpen}>
