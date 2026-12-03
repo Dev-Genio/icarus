@@ -40,7 +40,7 @@ def read_db(clock):
                     "sources": db.execute("""
                         SELECT source,state,detail FROM source_state
                         WHERE source IN ('Headline translations','Headline translation poll',
-                                        'Public Reddit and X collection','Headlines poll')
+                                        'Public Reddit and X collection','Public Reddit and X poll','Events poll')
                         ORDER BY source
                     """).fetchall(),
                     "snapshot": options.endswith("immutable=1"),

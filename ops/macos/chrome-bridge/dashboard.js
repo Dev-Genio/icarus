@@ -159,7 +159,8 @@ function render(payload) {
     return stage;
   }));
   details("discovery", [
-    ["Rate-limit or access notices", format(chrome.pages_blocked)],
+    ["Site rate-limit or access notices", format(chrome.pages_blocked)],
+    ["Local review queue busy responses", format(chrome.queue_busy)],
     ["Trending hashtag observations", format(chrome.hashtags)],
     ["Tracked publisher feeds", format(data.feeds)],
     ["Verified discussion URLs", format(data.threads)],
@@ -167,7 +168,9 @@ function render(payload) {
   el("sources").replaceChildren(...data.sources.map(([source, state, detail]) => {
     const row = node("div", null, "source");
     const heading = node("header");
-    heading.append(node("strong", source), node("span", state, state === "connected" ? "pill" : "pill warn"));
+    const label = {"Public Reddit and X collection": "Direct Reddit and X results",
+      "Public Reddit and X poll": "Direct Reddit and X worker"}[source] || source;
+    heading.append(node("strong", label), node("span", state, state === "connected" ? "pill" : "pill warn"));
     row.append(heading, node("p", detail));
     return row;
   }));
@@ -193,3 +196,85 @@ async function refresh() {
 }
 window.addEventListener("resize", () => { if (latest) drawCharts(latest); });
 refresh();
+
+const tagState = {kind: "hashtag", tag: "", query: "", request: 0};
+
+function selectTag(kind, tag = "") {
+  tagState.kind = kind;
+  tagState.tag = tag;
+  tagState.query = "";
+  el("tag-search").value = "";
+  el("hashtag-mode").setAttribute("aria-pressed", String(kind === "hashtag"));
+  el("keyword-mode").setAttribute("aria-pressed", String(kind === "keyword"));
+  loadTags();
+}
+
+function tagButton(label, handle, selected, trending = false) {
+  const button = node("button", label, trending ? "trend" : "");
+  button.type = "button";
+  if (selected != null) button.setAttribute("aria-pressed", String(selected));
+  button.addEventListener("click", handle);
+  return button;
+}
+
+function paintTags({tags, selected, emotions, reactions}) {
+  el("tag-options").replaceChildren(...tags.map(tag => tagButton(
+    `${tag.label} · ${format(tag.count)}${tag.trending ? " · X trend" : ""}`,
+    () => { tagState.tag = tag.id; loadTags(); }, tag.id === selected?.id, tag.trending)));
+  set("tag-heading", selected ? `Emotions · ${selected.label}` : "Emotions by tag");
+  const scope = tagState.kind === "hashtag" ? "Exact hashtags in reaction text." : "Context from the associated story and its tags.";
+  set("tag-detail", selected ? `${format(selected.count)} distinct reactions. ${scope}` : `No matching tags. ${scope}`);
+  el("tag-emotions").replaceChildren(...emotions.map(([emotion, count]) => {
+    const bar = node("div", null, "bar");
+    const progress = node("progress");
+    progress.value = count;
+    progress.max = selected.count;
+    progress.setAttribute("aria-label", `${emotion}: ${count} of ${selected.count}`);
+    bar.append(node("span", emotion), progress, node("span", format(count)));
+    return bar;
+  }));
+  el("tag-reactions").replaceChildren(...reactions.map(reaction => {
+    const item = node("article", null, "reaction-row");
+    const meta = [reaction.platform, reaction.emotion, new Date(reaction.at).toLocaleString()].join(" · ");
+    const title = node("strong", reaction.title);
+    if (reaction.url) {
+      const link = node("a", meta);
+      link.href = reaction.url;
+      link.target = "_blank";
+      link.rel = "noopener noreferrer";
+      item.append(title, node("br"), link);
+    } else {
+      item.append(title, node("br"), node("span", meta));
+    }
+    const chips = node("div", null, "reaction-tags");
+    chips.append(...reaction.hashtags.map(tag => tagButton("#" + tag, () => selectTag("hashtag", tag))));
+    chips.append(...reaction.keywords.map(term => tagButton(term.label, () => selectTag("keyword", term.id))));
+    item.append(node("p", reaction.text), chips);
+    return item;
+  }));
+}
+
+async function loadTags() {
+  const request = ++tagState.request;
+  const params = new URLSearchParams({kind: tagState.kind, tag: tagState.tag, q: tagState.query});
+  try {
+    const response = await fetch("/console/tags?" + params, {signal: AbortSignal.timeout(5000)});
+    if (!response.ok) throw new Error();
+    const payload = await response.json();
+    if (request === tagState.request) paintTags(payload);
+  } catch {
+    if (request === tagState.request) set("tag-detail", "Tags are temporarily unavailable.");
+  }
+}
+
+el("hashtag-mode").addEventListener("click", () => selectTag("hashtag"));
+el("keyword-mode").addEventListener("click", () => selectTag("keyword"));
+let tagTimer;
+el("tag-search").addEventListener("input", event => {
+  tagState.query = event.target.value;
+  tagState.tag = "";
+  clearTimeout(tagTimer);
+  tagTimer = setTimeout(loadTags, 180);
+});
+loadTags();
+setInterval(loadTags, 30_000);

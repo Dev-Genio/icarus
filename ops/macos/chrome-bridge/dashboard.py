@@ -44,11 +44,13 @@ def console_status():
     metrics = read_metrics(clock)
     scans = [row for row in metrics if row.get("kind") == "chrome_scan"]
     reviews = [row for row in metrics if row.get("kind") == "chrome_review"]
+    queue_busy = sum(row.get("kind") == "chrome_queue_busy" for row in metrics)
     generations = [row for row in metrics if row.get("kind") == "qwen"]
     chrome = {
         key: sum(row.get(key, 0) for row in scans) if scans else None
         for key in ("pages_opened", "pages_read", "pages_blocked", "reaction_candidates", "hashtags")
     }
+    chrome["queue_busy"] = queue_busy
     chrome.update({key: sum(row.get(key, 0) for row in reviews) if reviews else None
                    for key in ("reviewed", "saved")})
     samples = []

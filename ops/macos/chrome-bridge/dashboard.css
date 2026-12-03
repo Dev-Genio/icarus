@@ -93,3 +93,24 @@ progress::-webkit-progress-value { background: var(--accent); }
   .activity { grid-template-columns: 1fr; }
   .status { flex-direction: column; align-items: flex-end; }
 }
+.tag-controls, #tag-options { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; }
+.tag-controls { justify-content: space-between; margin-bottom: 12px; }
+.tag-controls div { display: flex; gap: 5px; }
+.tag-controls button, #tag-options button, .reaction-tags button, .tag-controls input {
+  background: #fcf2dd; border: 1px solid var(--line); border-radius: 3px; color: var(--ink);
+  padding: 5px 8px; font: inherit;
+}
+.tag-controls button, #tag-options button, .reaction-tags button { cursor: pointer; }
+.tag-controls button[aria-pressed="true"], #tag-options button[aria-pressed="true"] {
+  background: #392a1d; border-color: #392a1d; color: #fff0d0;
+}
+#tag-options .trend { border-color: var(--accent); }
+.tag-layout { display: grid; grid-template-columns: minmax(180px, 1fr) minmax(0, 2fr); gap: 24px; margin-top: 18px; }
+#tag-emotions .bar { grid-template-columns: 76px 1fr 38px; margin: 7px 0; }
+#tag-reactions { max-height: 410px; overflow: auto; padding-right: 10px; }
+.reaction-row { border-bottom: 1px solid #ddc9a7; padding: 9px 0; }
+.reaction-row p { margin: 4px 0; overflow-wrap: anywhere; }
+.reaction-row a { color: #67451e; }
+.reaction-tags { display: flex; flex-wrap: wrap; gap: 4px; }
+.reaction-tags button { font-size: 12px; padding: 2px 5px; }
+@media (max-width:640px) { .tag-layout {grid-template-columns: 1fr; gap: 14px;} }

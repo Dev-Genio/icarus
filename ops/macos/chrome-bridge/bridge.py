@@ -24,11 +24,14 @@ from backend.public_reactions import candidate
 from backend.reddit_backfill import comment_link
 from backend.store import database, save_reaction, stamp
 from dashboard import console_status
+from tag_explorer import explore
 
 PORT = 18746
 TOKEN = (Path(__file__).resolve().parent / "token").read_text().strip()
 POOL = ThreadPoolExecutor(max_workers=1)
 SLOTS = threading.BoundedSemaphore(3)
+trend_lock = threading.Lock()
+last_tags = (None, 0)
 
 
 STOP_WORDS = set("after with from about will have says over into amid this what when where latest breaking live updates report more today".split())
@@ -184,6 +187,18 @@ class Bridge(BaseHTTPRequestHandler):
                 or not top_level and self.headers.get("Sec-Fetch-Site") in {"cross-site", "same-site"}):
             self.respond(403, {})
             return
+        if path == "/console/tags":
+            params = parse_qs(urlsplit(self.path).query)
+            kind = params.get("kind", ["hashtag"])[0]
+            if kind not in {"hashtag", "keyword"}:
+                self.respond(400, {})
+                return
+            try:
+                self.respond(200, explore(kind, params.get("tag", [""])[0][:80],
+                                          params.get("q", [""])[0][:80]))
+            except sqlite3.Error:
+                self.respond(503, {"error": "Collector database is temporarily unavailable."})
+            return
         if path == "/console/status":
             try:
                 self.respond(200, console_status())
@@ -210,7 +225,7 @@ class Bridge(BaseHTTPRequestHandler):
 
     def do_GET(self):
         path = urlsplit(self.path).path
-        if path in {"/console", "/console/status", "/console.css", "/console.js",
+        if path in {"/console", "/console/status", "/console/tags", "/console.css", "/console.js",
                     "/console/cormorant.woff2", "/console/source-sans.woff2", "/console/engraving.jpg"}:
             self.console_get(path)
         elif not self.authorized():
@@ -218,6 +233,12 @@ class Bridge(BaseHTTPRequestHandler):
         elif urlsplit(self.path).path == "/targets":
             values = parse_qs(urlsplit(self.path).query).get("tag", [])[:24]
             tags = [value for value in values if re.fullmatch(r"[^\W]{3,48}", value)]
+            global last_tags
+            with trend_lock:
+                now = datetime.now(UTC).timestamp()
+                if tags and (tags != last_tags[0] or now - last_tags[1] >= 900):
+                    record("chrome_hashtags", tags=tags)
+                    last_tags = (tags, now)
             self.respond(200, targets(tags))
         else:
             self.respond(404, {})
@@ -252,6 +273,7 @@ class Bridge(BaseHTTPRequestHandler):
             self.respond(400, {})
             return
         if not SLOTS.acquire(blocking=False):
+            record("chrome_queue_busy")
             self.respond(429, {})
             return
         POOL.submit(import_batch, event, rows)

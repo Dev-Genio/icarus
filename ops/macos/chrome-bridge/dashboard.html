@@ -22,6 +22,21 @@
   </section>
 
   <div class="grid">
+    <section class="panel wide" id="tag-explorer">
+      <div class="panel-heading"><h2>Hashtags &amp; keywords</h2><span class="muted">Saved reactions · past 7 days</span></div>
+      <div class="tag-controls">
+        <div role="group" aria-label="Tag type">
+          <button id="hashtag-mode" aria-pressed="true">Hashtags</button>
+          <button id="keyword-mode" aria-pressed="false">Story keywords</button>
+        </div>
+        <label>Find a tag <input id="tag-search" type="search" maxlength="80" placeholder="Search tags"></label>
+      </div>
+      <nav id="tag-options" aria-label="Matching tags"></nav>
+      <div class="tag-layout">
+        <div><h3 id="tag-heading">Emotions by tag</h3><p id="tag-detail" class="muted" role="status">Loading tags…</p><div id="tag-emotions"></div></div>
+        <div><h3>Posts and comments</h3><div id="tag-reactions"></div></div>
+      </div>
+    </section>
     <section class="panel wide">
       <div class="panel-heading"><h2>Collection activity</h2><span class="muted">Past 24 hours · source timestamps</span></div>
       <div class="activity">

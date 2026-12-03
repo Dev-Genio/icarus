@@ -103,4 +103,4 @@ if __name__ == "__main__":
     task, path = sys.argv[1:]
     {"headlines": collect_headlines, "trends": collect_trends, "reactions": collect_public_reactions,
      "analysis": analyze, "topics": categorize_news, "locations": locate_news, "sentiment": review_reactions,
-     "social": collect_public_social, "stories": collect_stories, "translations": collect_translations}[task](path)
+     "social": lambda db: collect_public_social(db, limit=2), "stories": collect_stories, "translations": collect_translations}[task](path)

@@ -19,7 +19,7 @@ fi
 
 umask 077
 mkdir -p "$bridge" "$extension" "$agents"
-for name in bridge.py dashboard.py dashboard.html dashboard.js dashboard.css operator_console.py run.sh; do
+for name in bridge.py dashboard.py dashboard.html dashboard.js dashboard.css operator_console.py tag_explorer.py run.sh; do
   install -m 600 "$ops/chrome-bridge/$name" "$bridge/$name"
 done
 for name in manifest.json panel.html panel.js worker.js; do
