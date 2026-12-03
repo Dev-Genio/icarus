@@ -96,7 +96,7 @@ def handler_for(path, mode, allow_simulation=False, neon_url=None):
         def private_stats_headers(self):
             self.send_header("Cache-Control", "private, no-store")
             self.send_header("X-Robots-Tag", "noindex, nofollow")
-            self.send_header("Referrer-Policy", "no-referrer")
+            self.send_header("Referrer-Policy", "same-origin")
             self.send_header("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; img-src 'self'; "
                              "form-action 'self'; frame-ancestors 'none'; base-uri 'none'")
 
