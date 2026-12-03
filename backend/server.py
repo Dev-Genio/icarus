@@ -1,0 +1,369 @@
+import argparse
+import gzip
+import json
+import logging
+import os
+import re
+import tempfile
+import threading
+from functools import partial
+from http import HTTPStatus
+from http.cookies import CookieError, SimpleCookie
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import parse_qs, unquote, urlsplit
+
+import psycopg
+
+from .analytics import CONSENT_COOKIE, MAX_BODY, VISITOR_COOKIE, count_browser, initialize_lifetime, record, traffic_summary
+from .demo import seed
+from .keywords import REGIONS, key as keyword_key
+from .neon_store import open_public_data, publish, publish_loop
+from .polling import poll_loop, run_once
+from .public_reactions import REAL_PLATFORMS
+from .seo import event_indexable, page_html, public_origin, sitemap
+from .topics import TOPICS
+from .translation import LANGUAGES, translate_titles
+from .simulation import PLATFORM as SIMULATED_PLATFORM, simulate_snapshot, simulated_reactions
+from .store import Person, database, event_reactions, initialize, snapshot, story_id
+from .story_list import PAGE_SIZES, story_page
+
+ROOT = Path(__file__).resolve().parent.parent
+EVENT_ROUTE = re.compile(r"/events/([a-z0-9-]{1,80})/?")
+
+
+def handler_for(path, mode, allow_simulation=False, neon_url=None):
+    require_detailed = mode == "live" and bool(os.environ.get("OPENAI_API_KEY"))
+    configured_origin = public_origin(os.environ.get("PPI_PUBLIC_URL"))
+    indexing = mode == "live" and configured_origin is not None
+
+    class Handler(SimpleHTTPRequestHandler):
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, directory=str(ROOT / "frontend" / "dist"), **kwargs)
+
+        def respond(self, data, status=HTTPStatus.OK):
+            body = json.dumps(data, ensure_ascii=False, separators=(",", ":")).encode()
+            self.send_response(status)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            if getattr(self, "data_source", None):
+                self.send_header("X-Icarus-Data-Source", self.data_source)
+            if len(body) >= 16_384:
+                self.send_header("Vary", "Accept-Encoding")
+                for encoding in self.headers.get("Accept-Encoding", "").lower().split(","):
+                    coding, _, weight = encoding.partition(";")
+                    if coding.strip() == "gzip" and not re.fullmatch(r"\s*q\s*=\s*0(?:\.0*)?\s*", weight):
+                        body = gzip.compress(body, compresslevel=1)
+                        self.send_header("Content-Encoding", "gzip")
+                        break
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            try:
+                self.wfile.write(body)
+            except (BrokenPipeError, ConnectionResetError):
+                pass
+
+        def document(self, body, media_type, status, head_only):
+            self.send_response(status)
+            self.send_header("Content-Type", f"{media_type}; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "no-cache")
+            self.end_headers()
+            if not head_only:
+                try:
+                    self.wfile.write(body)
+                except (BrokenPipeError, ConnectionResetError):
+                    pass
+
+        def public_document(self, path_info, head_only=False):
+            origin = configured_origin or f"http://127.0.0.1:{self.server.server_port}"
+            if path_info == "/robots.txt":
+                lines = ["User-agent: *", "Disallow: /api/"]
+                if indexing:
+                    lines.append(f"Sitemap: {origin}/sitemap.xml")
+                self.document(("\n".join(lines) + "\n").encode(), "text/plain", HTTPStatus.OK, head_only)
+                return True
+            if path_info == "/sitemap.xml":
+                with open_public_data(path, neon_url) as db:
+                    body = sitemap(db, origin, mode == "live")
+                self.document(body, "application/xml", HTTPStatus.OK, head_only)
+                return True
+            redirect = {"/privacy/": "/privacy", "/index.html": "/"}.get(path_info)
+            event = None
+            indexable = indexing
+            status = HTTPStatus.OK
+            if route := EVENT_ROUTE.fullmatch(path_info):
+                with open_public_data(path, neon_url) as db:
+                    canonical = story_id(db, route[1])
+                    event = db.execute("SELECT title,summary FROM events WHERE id=?", (canonical,)).fetchone()
+                    indexable = bool(event) and indexing and event_indexable(db, canonical)
+                if not event:
+                    status = HTTPStatus.NOT_FOUND
+                elif path_info != f"/events/{canonical}":
+                    redirect = f"/events/{canonical}"
+            elif not redirect and path_info not in {"/", "/privacy"}:
+                return False
+            if redirect:
+                self.send_response(HTTPStatus.PERMANENT_REDIRECT)
+                self.send_header("Location", redirect)
+                self.send_header("Cache-Control", "no-store")
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                return True
+            try:
+                template = (Path(self.directory) / "index.html").read_text(encoding="utf-8")
+            except FileNotFoundError:
+                self.send_error(HTTPStatus.NOT_FOUND)
+                return True
+            canonical_origin = origin if status == HTTPStatus.OK else None
+            body = page_html(template, canonical_origin, path_info, event=event, indexable=indexable)
+            self.document(body, "text/html", status, head_only)
+            return True
+
+        def do_HEAD(self):
+            if not self.public_document(urlsplit(self.path).path, head_only=True):
+                super().do_HEAD()
+
+        def do_GET(self):
+            url = urlsplit(self.path)
+            if self.public_document(url.path):
+                return
+            if not url.path.startswith("/api/"):
+                static_root = Path(self.directory).resolve()
+                target = (static_root / unquote(url.path).lstrip("/")).resolve()
+                if url.path != "/" and (not target.is_file() or static_root not in target.parents):
+                    self.send_error(HTTPStatus.NOT_FOUND)
+                    return
+                super().do_GET()
+                return
+            query = parse_qs(url.query)
+            if url.path == "/api/title-translations":
+                language = query.get("lang", ["en"])[0]
+                ids = query.get("id", [])
+                reports = query.get("reports", ["0"])[0] == "1"
+                if (language not in LANGUAGES or not 1 <= len(ids) <= (1 if reports else 8)
+                        or any(not re.fullmatch(r"[a-z0-9-]{1,80}", event_id) for event_id in ids)):
+                    self.respond({"error": "Invalid headline translation request."}, HTTPStatus.BAD_REQUEST)
+                    return
+                self.respond(translate_titles(path, language, ids, reports))
+                return
+            try:
+                self.read_dashboard(url, query)
+            except psycopg.Error as error:
+                logging.warning("Neon query failed (%s, %s).", type(error).__name__, error.sqlstate)
+                self.respond({"error": "The published data is temporarily unavailable."}, HTTPStatus.SERVICE_UNAVAILABLE)
+
+        def read_dashboard(self, url, query):
+            hours = query.get("hours", ["24"])[0]
+            platform = query.get("platform", [None])[0]
+            person = query.get("person", [None])[0]
+            reaction_mode = query.get("reactions", ["real"])[0]
+            selected_id = query.get("event", [None])[0]
+            search = query.get("q", [""])[0].strip()
+            region = query.get("region", ["IN"])[0]
+            trend = query.get("trend", [""])[0]
+            topic = query.get("topic", [""])[0]
+            tag = query.get("tag", [""])[0].strip()
+            coverage = query.get("coverage", ["all"])[0]
+            simulate = allow_simulation and reaction_mode == "simulated"
+            allowed_platforms = {None, *REAL_PLATFORMS}
+            if simulate:
+                allowed_platforms.add(SIMULATED_PLATFORM)
+            if reaction_mode not in ({"real", "simulated"} if allow_simulation else {"real"}):
+                self.respond({"error": "Invalid reaction mode."}, HTTPStatus.BAD_REQUEST)
+                return
+            if hours not in {"6", "24", "72", "168"} or coverage not in {"all", "reacted"} or platform not in allowed_platforms or (
+                    person is not None and person not in {p.value for p in Person}):
+                self.respond({"error": "Invalid filter."}, HTTPStatus.BAD_REQUEST)
+                return
+            with open_public_data(path, None if simulate else neon_url) as db:
+                self.data_source = "neon" if getattr(db, "postgres", False) else "sqlite"
+                if url.path in {"/api/dashboard", "/api/stories"}:
+                    if max(len(search), len(trend), len(tag)) > 160 or not re.fullmatch(r"[A-Z]{2}(?:-[A-Z0-9]{1,3})?", region):
+                        self.respond({"error": "Invalid region or search longer than 160 characters."}, HTTPStatus.BAD_REQUEST)
+                        return
+                    if topic and topic not in TOPICS:
+                        self.respond({"error": "Invalid topic."}, HTTPStatus.BAD_REQUEST)
+                        return
+                    is_story_list = url.path == "/api/stories"
+                    paginate = None
+                    if is_story_list:
+                        page = query.get("page", ["1"])[0]
+                        page_size = query.get("page_size", ["10"])[0]
+                        country = query.get("country", ["known"])[0]
+                        story_reactions = query.get("story_reactions", ["with"])[0]
+                        if (not re.fullmatch(r"[1-9][0-9]{0,6}", page) or not re.fullmatch(r"[0-9]{2}", page_size)
+                                or int(page_size) not in PAGE_SIZES or len(country) > 100
+                                or story_reactions not in {"all", "with", "without"}):
+                            self.respond({"error": "Invalid story list filters or page."}, HTTPStatus.BAD_REQUEST)
+                            return
+                        paginate = partial(story_page, topic=topic, country=country, reactions=story_reactions,
+                                           page=int(page), page_size=int(page_size))
+                    data = snapshot(db, mode, int(hours) + int(simulate),
+                                    SIMULATED_PLATFORM if simulate else platform, person,
+                                    None if is_story_list else selected_id, search, region,
+                                    keyword_key(trend), topic, require_detailed=require_detailed, tag=tag,
+                                    reacted_only=not is_story_list and coverage == "reacted" and not simulate,
+                                    trend_hours=int(hours), paginate=None if simulate else paginate)
+                    if simulate:
+                        data = simulate_snapshot(data, int(hours), platform, person,
+                                                 None if is_story_list else selected_id,
+                                                 include_archived=bool(search or trend))
+                    if paginate:
+                        self.respond(paginate(data["events"]) if simulate else data)
+                        return
+                    with database(path) as local:
+                        visitors = traffic_summary(local)
+                    data.update(simulation_available=allow_simulation, reaction_mode=reaction_mode, topics=TOPICS,
+                                trend_regions=REGIONS | {row["region"]: REGIONS.get(row["region"], row["region"])
+                                                         for row in db.execute("SELECT DISTINCT region FROM regional_trends")},
+                                visitors=visitors)
+                    if getattr(db, "postgres", False):
+                        data["as_of"] = db.as_of
+                    self.respond(data)
+                elif url.path.startswith("/api/events/") and url.path.endswith("/reactions"):
+                    event_id = unquote(url.path[len("/api/events/"):-len("/reactions")])
+                    event = db.execute("SELECT id, title, occurred_at FROM events WHERE id = ?", (event_id,)).fetchone()
+                    if event is None:
+                        self.respond({"error": "Event not found."}, HTTPStatus.NOT_FOUND)
+                        return
+                    limit = query.get("limit", ["20"])[0]
+                    if limit not in {"20", "60"}:
+                        self.respond({"error": "Invalid reaction limit."}, HTTPStatus.BAD_REQUEST)
+                        return
+                    if simulate:
+                        reactions = simulated_reactions(event, int(hours), platform, person, int(limit))
+                    else:
+                        reactions = event_reactions(db, event_id, int(hours), platform, person, int(limit),
+                                                    require_detailed=require_detailed)
+                    self.respond({"reactions": reactions})
+                else:
+                    self.respond({"error": "Endpoint not found."}, HTTPStatus.NOT_FOUND)
+
+        def do_POST(self):
+            endpoint = urlsplit(self.path).path
+            if endpoint not in {"/api/analytics", "/api/analytics/visitor"}:
+                self.respond({"error": "Endpoint not found."}, HTTPStatus.NOT_FOUND)
+                return
+            count_only = endpoint == "/api/analytics/visitor"
+            try:
+                cookies = SimpleCookie(self.headers.get("Cookie", ""))
+                consent = cookies.get(CONSENT_COOKIE)
+                visitor = cookies.get(VISITOR_COOKIE)
+                origin = self.headers.get("Origin")
+                same_origin = (not origin or (
+                    urlsplit(origin).scheme in {"http", "https"}
+                    and urlsplit(origin).netloc.lower() == self.headers.get("Host", "").lower()))
+                if (not same_origin or self.headers.get("Sec-Fetch-Site") == "cross-site"
+                        or not consent or consent.value != ("essential" if count_only else "analytics") or not visitor):
+                    self.send_error(HTTPStatus.FORBIDDEN)
+                    return
+                length = int(self.headers.get("Content-Length", "0"))
+                if count_only and length == 0:
+                    accepted = count_browser(path, visitor.value)
+                else:
+                    if not 0 < length <= MAX_BODY or self.headers.get_content_type() != "application/json":
+                        raise ValueError("Invalid analytics body.")
+                    self.connection.settimeout(5)
+                    payload = json.loads(self.rfile.read(length))
+                    if count_only and not isinstance(payload, dict):
+                        raise ValueError("Invalid browser preferences.")
+                    accepted = count_browser(path, visitor.value, payload) if count_only else record(path, visitor.value, payload)
+            except (CookieError, ValueError, OSError):
+                accepted = False
+            if not accepted:
+                self.respond({"error": "Invalid analytics event."}, HTTPStatus.BAD_REQUEST)
+                return
+            self.send_response(HTTPStatus.NO_CONTENT)
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+
+    return Handler
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Serve the Icarus dashboard.")
+    mode_options = parser.add_mutually_exclusive_group()
+    mode_options.add_argument("--live", action="store_true", help="Collect live sources (default).")
+    mode_options.add_argument("--demo", action="store_true", help="Serve fictional sample data without any source connections.")
+    parser.add_argument("--simulate-reactions", action="store_true", help="Enable switching to generated examples alongside real reactions.")
+    parser.add_argument("--host", default="127.0.0.1")
+    parser.add_argument("--port", default=8000, type=int)
+    parser.add_argument("--interval", default=10, type=int, help="Minimum seconds between the starts of live polls.")
+    parser.add_argument("--poll-ttl", default=20, type=int, help="Maximum seconds per live events/reactions poll.")
+    operation = parser.add_mutually_exclusive_group()
+    operation.add_argument("--collect-once", action="store_true", help="Collect once without serving.")
+    operation.add_argument("--publish-neon", action="store_true", help="Publish existing data to Neon and exit.")
+    operation.add_argument("--read-only", action="store_true", help="Serve without collectors or publishing.")
+    parser.add_argument("--db", type=Path, help="Live SQLite path.")
+    args = parser.parse_args()
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+    if args.demo and (args.collect_once or args.publish_neon or args.simulate_reactions):
+        parser.error("--collect-once, --publish-neon and --simulate-reactions require live mode.")
+    if args.interval < 1 or args.poll_ttl < 1:
+        parser.error("--interval and --poll-ttl must be positive seconds.")
+    mode = "demo" if args.demo else "live"
+    if mode == "demo":
+        with tempfile.TemporaryDirectory(prefix="ppi-demo-") as directory:
+            run(args, mode, Path(directory) / "sample.sqlite3")
+    else:
+        run(args, mode, args.db or ROOT / "data" / "live.sqlite3")
+
+
+def run(args, mode, path):
+    initialize(path)
+    initialize_lifetime(path)
+    neon_url = os.environ.get("DATABASE_URL") if mode == "live" else None
+    if args.publish_neon or args.collect_once:
+        if args.collect_once:
+            run_once(path, args.poll_ttl)
+        if neon_url:
+            try:
+                counts = publish(path, neon_url)
+            except psycopg.Error as error:
+                raise SystemExit(f"Neon publication failed ({type(error).__name__}, {error.sqlstate}).") from None
+            if counts is None and args.publish_neon:
+                raise SystemExit("No publication made. Check that local stories exist and no other writer is publishing.")
+            if counts is not None:
+                print(f"Published {counts['events']} events and {counts['reactions']} reactions to Neon.")
+        elif args.publish_neon:
+            raise SystemExit("Set DATABASE_URL to publish to Neon.")
+        return
+    if mode == "demo":
+        with database(path) as db:
+            seed(db)
+    stop = threading.Event()
+    workers = []
+
+    with ThreadingHTTPServer((args.host, args.port), handler_for(path, mode, args.simulate_reactions, neon_url)) as http:
+        if mode == "live" and not args.read_only:
+            jobs = [(("headlines", "reactions"), args.interval, args.poll_ttl)]
+            jobs.append((("trends",), 600, 100))
+            jobs.append((("analysis",), 45, 300))
+            jobs.append((("topics",), 10, 180))
+            jobs.append((("locations",), 20, 120))
+            jobs.append((("sentiment",), 10, 120))
+            jobs.append((("social",), 60, 150))
+            jobs.append((("stories",), 60, 120))
+            for tasks, interval, ttl in jobs:
+                worker = threading.Thread(target=poll_loop, args=(path, tasks, interval, ttl, stop))
+                worker.start()
+                workers.append(worker)
+            if neon_url:
+                worker = threading.Thread(target=publish_loop, args=(path, neon_url, stop))
+                worker.start()
+                workers.append(worker)
+        label = "live headlines, public reactions, simulation available" if args.simulate_reactions else mode
+        print(f"Icarus running at http://{args.host}:{args.port} ({label})", flush=True)
+        try:
+            http.serve_forever()
+        except KeyboardInterrupt:
+            pass
+        finally:
+            stop.set()
+            for worker in workers:
+                worker.join()
+
+
+if __name__ == "__main__":
+    main()

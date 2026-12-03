@@ -1,0 +1,87 @@
+import re
+from html import escape
+from urllib.parse import urlsplit
+from xml.etree.ElementTree import Element, SubElement, tostring
+
+HOME_TITLE = "Icarus | Global Public Reactions"
+HOME_DESCRIPTION = "Explore world events on an interactive map and see public reactions, sentiment, and discussion sources."
+PRIVACY_DESCRIPTION = "Learn how Icarus handles browser preferences, visitor counts, and optional analytics."
+META_BLOCK = re.compile(r"<!-- seo:start -->.*?<!-- seo:end -->", re.DOTALL)
+PUBLIC_STORIES = """
+    SELECT DISTINCT COALESCE(s.story_id,r.event_id) AS story_id
+    FROM reactions r LEFT JOIN event_stories s ON s.event_id=r.event_id
+    WHERE r.url IS NOT NULL AND r.analysis_method NOT IN ('excluded','sample','curated_sample')
+"""
+
+
+def public_origin(value):
+    if not value or any(character.isspace() for character in value):
+        return None
+    try:
+        url = urlsplit(value)
+        if (url.scheme in {"http", "https"} and url.hostname
+                and url.username is None and url.path in {"", "/"} and not url.query and not url.fragment):
+            port = url.port
+            host = url.hostname.lower()
+            host = f"[{host}]" if ":" in host else host.encode("idna").decode("ascii")
+            if not re.fullmatch(r"(?:[a-z0-9.-]+|\[[a-f0-9:]+\])", host):
+                return None
+            if port is not None and (url.scheme, port) not in {("http", 80), ("https", 443)}:
+                host += f":{port}"
+            return f"{url.scheme}://{host}"
+    except (ValueError, UnicodeError):
+        return None
+    return None
+
+
+def preview_text(text, limit=160):
+    text = " ".join(text.split())
+    if len(text) <= limit:
+        return text
+    prefix = text[:limit - 1]
+    return (prefix.rsplit(" ", 1)[0] if " " in prefix else prefix) + "…"
+
+
+def page_html(template, origin, route, *, event=None, indexable=False):
+    title, description, kind = HOME_TITLE, HOME_DESCRIPTION, "website"
+    if route == "/privacy":
+        title, description = "Privacy policy | Icarus", PRIVACY_DESCRIPTION
+    elif event:
+        title = f"{preview_text(event['title'], 100)} | Icarus"
+        description = preview_text(event["summary"] or
+                                   f"See public reactions and reporting on {event['title']}.")
+        kind = "article"
+    elif route.startswith("/events/"):
+        title = "Event unavailable | Icarus"
+    tags = [f"<title>{escape(title)}</title>"]
+    tags.extend(f'<meta name="{name}" content="{escape(value)}">' for name, value in {
+        "description": description,
+        "robots": "index, follow" if indexable else "noindex, follow",
+        "twitter:card": "summary",
+        "twitter:title": title,
+        "twitter:description": description,
+    }.items())
+    open_graph = {"og:site_name": "Icarus", "og:type": kind, "og:title": title, "og:description": description}
+    if origin:
+        canonical = origin + route
+        tags.append(f'<link rel="canonical" href="{escape(canonical)}">')
+        open_graph["og:url"] = canonical
+    tags.extend(f'<meta property="{name}" content="{escape(value)}">' for name, value in open_graph.items())
+    return META_BLOCK.sub(lambda _: "\n    ".join(tags), template).encode("utf-8")
+
+
+def event_indexable(db, event_id):
+    return db.execute(f"SELECT 1 FROM ({PUBLIC_STORIES}) AS stories WHERE story_id=?", (event_id,)).fetchone() is not None
+
+
+def sitemap(db, origin, include_events):
+    urls = ["/", "/privacy"]
+    if include_events:
+        urls.extend(f"/events/{row['id']}" for row in db.execute(f"""
+            SELECT e.id FROM events e JOIN ({PUBLIC_STORIES}) s ON s.story_id=e.id
+            ORDER BY e.occurred_at DESC, e.id LIMIT 49998
+        """))
+    document = Element("urlset", xmlns="http://www.sitemaps.org/schemas/sitemap/0.9")
+    for route in urls:
+        SubElement(SubElement(document, "url"), "loc").text = origin + route
+    return tostring(document, encoding="utf-8", xml_declaration=True)

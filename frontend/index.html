@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#171613" />
+    <link rel="icon" href="/favicon.ico?v=2" sizes="16x16 32x32 48x48 64x64" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg?v=2" sizes="any" />
+    <!-- seo:start -->
+    <meta name="description" content="Explore world events on an interactive map and see public reactions, sentiment, and discussion sources." />
+    <meta name="robots" content="noindex, follow" />
+    <title>Icarus | Global Public Reactions</title>
+    <!-- seo:end -->
+    <script>
+      try {
+        if (localStorage.getItem('icarus-theme') === 'dark') {
+          document.documentElement.dataset.theme = 'dark';
+        }
+      } catch {
+        // Browsers can disable storage. The theme toggle still works for this page.
+      }
+    </script>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.jsx"></script>
+  </body>
+</html>
