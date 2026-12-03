@@ -202,14 +202,68 @@ function EmotionBreakdown({ counts = {}, total }) {
   </section>;
 }
 
+function StoryTagExplorer({event, rows, loading, error, selected, onSelect}) {
+  const {t} = useLanguage();
+  const groups = new Map();
+  for (const row of rows ?? []) for (const hashtag of row.hashtags ?? []) {
+    const key = hashtag.toLowerCase();
+    const group = groups.get(key) ?? {label: hashtag, rows: []};
+    group.rows.push(row);
+    groups.set(key, group);
+  }
+  const choices = [...groups].sort((a, b) => b[1].rows.length - a[1].rows.length || a[0].localeCompare(b[0]));
+  const terms = [...new Set([...(event.tags ?? []), ...(event.keywords ?? [])])];
+  const storyTerm = selected?.kind === 'keyword' && terms.includes(selected.key) ? selected.key : null;
+  const chosen = selected?.kind === 'hashtag' ? groups.get(selected.key) : null;
+  const matches = storyTerm ? (rows ?? []) : chosen?.rows ?? [];
+  const emotionCounts = Object.create(null);
+  for (const row of matches) if (row.emotion) emotionCounts[row.emotion] = (emotionCounts[row.emotion] ?? 0) + 1;
+  return <div className="detail-content overview tag-explorer">
+    {error && <p className="small-empty">{t('Reactions could not be loaded.')}</p>}
+    {loading && rows === null && <p className="small-empty" role="status">{t('Loading reactions…')}</p>}
+    <div className="breakdown-title"><h3>{t('Hashtags in reactions')}</h3><span>{number.format(rows?.length ?? 0)} {t('reactions')}</span></div>
+    {choices.length ? <nav className="topic-nav" aria-label={t('Hashtags in reactions')}>
+      {choices.map(([key, group]) => <button type="button" key={key} aria-pressed={chosen === group}
+        onClick={() => onSelect({kind: 'hashtag', key})}>#{group.label} · {number.format(group.rows.length)}</button>)}
+    </nav> : rows !== null && !error && <p className="small-empty">{t('No hashtags in these reactions.')}</p>}
+    {!!terms.length && <><div className="breakdown-title"><h3>{t('Story keywords')}</h3></div>
+      <nav className="topic-nav" aria-label={t('Story keywords')}>
+        {terms.map(term => <button type="button" key={term} aria-pressed={term === storyTerm}
+          onClick={() => onSelect({kind: 'keyword', key: term})}>{term}</button>)}
+      </nav></>}
+    {(chosen || storyTerm) && <>
+      <p className="small-empty">{storyTerm
+        ? t('Story keywords group reactions by story context.')
+        : t('Hashtags match the text of each reaction.')}{' '}{t('Emotions describe the whole reaction.')}</p>
+      <EmotionBreakdown counts={emotionCounts} total={matches.length}/>
+      <ul className="report-list tag-reaction-list">
+        {matches.slice(0, 30).map((row, index) => {
+          const href = external(row.url);
+          return <li key={`${row.posted_at}-${index}`}>
+            <p>{row.reaction}</p>
+            <span>{href ? <a href={href} target="_blank" rel="noreferrer">{PLATFORM[row.platform] ?? row.platform}</a> : (PLATFORM[row.platform] ?? row.platform)}
+              {row.emotion && ` · ${emotionLabel(row.emotion, t)}`}</span>
+            <nav className="topic-nav" aria-label={t('Hashtags in reactions')}>
+              {(row.hashtags ?? []).map(tag => <button type="button" key={tag}
+                onClick={() => onSelect({kind: 'hashtag', key: tag.toLowerCase()})}>#{tag}</button>)}
+            </nav>
+          </li>;
+        })}
+      </ul>
+    </>}
+    {!!rows?.length && <p className="small-empty">{t('This view uses up to 200 recent reactions in the current filters.')}</p>}
+  </div>;
+}
+
 function EventDetail({ event, person, query, revision, simulation, missing, loading, selectTrend, selectTag }) {
   const { t, formatDate } = useLanguage();
   const [tab, setTab] = useState('overview');
+  const [selectedExploreTag, setSelectedExploreTag] = useState(null);
   const panel = useRef(null);
   const eventId = event?.id;
   const emptyMessage = simulation ? 'No simulated reactions match these filters.' : t('No collected public reactions match these filters.');
-  const feedPath = tab === 'reactions' && eventId
-    ? `/api/events/${encodeURIComponent(eventId)}/reactions?${query}&limit=60` : null;
+  const feedPath = (tab === 'reactions' || tab === 'hashtags') && eventId
+    ? `/api/events/${encodeURIComponent(eventId)}/reactions?${query}&limit=${tab === 'hashtags' ? 200 : 60}` : null;
   const { data: feedData, error, loading: loadingFeed } = usePoll(feedPath, revision);
   const feed = feedData?.reactions ?? null;
 
@@ -246,6 +300,7 @@ function EventDetail({ event, person, query, revision, simulation, missing, load
       <button type="button" data-analytics="story_tab" className={tab === 'overview' ? 'active' : ''} aria-pressed={tab === 'overview'} onClick={() => openTab('overview')}><Icon name="theatreMask" size={15}/>{t('Sentiment')}</button>
       <button type="button" data-analytics="story_tab" className={tab === 'reactions' ? 'active' : ''} aria-pressed={tab === 'reactions'} onClick={() => openTab('reactions')}><Icon name="amphitheatre" size={15}/>{t('Reactions')}</button>
       <button type="button" data-analytics="story_tab" className={tab === 'keywords' ? 'active' : ''} aria-pressed={tab === 'keywords'} onClick={() => openTab('keywords')}><Icon name="seal" size={15}/>{t('Keywords')}</button>
+      <button type="button" data-analytics="story_tab" className={tab === 'hashtags' ? 'active' : ''} aria-pressed={tab === 'hashtags'} onClick={() => openTab('hashtags')}><Icon name="seal" size={15}/>{t('Hashtags')}</button>
       <button type="button" data-analytics="story_tab" className={tab === 'sources' ? 'active' : ''} aria-pressed={tab === 'sources'} onClick={() => openTab('sources')}><Icon name="papyrus" size={15}/>{t('Sources')}</button>
     </div>
     {tab === 'overview' ? <div className="detail-content overview">
@@ -270,7 +325,10 @@ function EventDetail({ event, person, query, revision, simulation, missing, load
         <span><Icon name="amphitheatre" size={16}/>{number.format(event.total)} reactions</span>
         {href ? <a data-analytics="publisher_link" href={href} target="_blank" rel="noreferrer">{event.publisher}</a> : <span>{event.publisher}</span>}
       </div>
-    </div> : tab === 'keywords' ? <KeywordInterest event={event} selectTrend={selectTrend} selectTag={selectTag}/> : tab === 'sources' ? <div className="detail-content overview">
+    </div> : tab === 'hashtags' ? <StoryTagExplorer event={event} rows={feed} loading={loadingFeed} error={error}
+      selected={selectedExploreTag?.event === eventId ? selectedExploreTag : null}
+      onSelect={tag => setSelectedExploreTag({...tag, event: eventId})}/>
+      : tab === 'keywords' ? <KeywordInterest event={event} selectTrend={selectTrend} selectTag={selectTag}/> : tab === 'sources' ? <div className="detail-content overview">
       <div className="breakdown-title"><h3>{t('Reporting')}</h3>
         {event.report_count > 1 && <span>{number.format(event.report_count)} {t('reports')}</span>}
       </div>
@@ -312,6 +370,12 @@ function EventDetail({ event, person, query, revision, simulation, missing, load
           {row.emotion && <span className="emotion-chip">{emotionLabel(row.emotion, t)}{row.emotion_method === 'explicit' && ` · ${t('Self-reported')}`}</span>}
         </span><time dateTime={row.posted_at}>{row.analysis_method === 'curated_sample' ? postDate(row.posted_at) : time(row.posted_at)}</time></div>
         <p>{row.reaction}</p>
+        {!!row.hashtags?.length && <nav className="topic-nav reaction-hashtags" aria-label={t('Hashtags in reactions')}>
+          {row.hashtags.map(tag => <button type="button" key={tag} onClick={() => {
+            setSelectedExploreTag({kind: 'hashtag', key: tag.toLowerCase(), event: eventId});
+            openTab('hashtags');
+          }}>#{tag}</button>)}
+        </nav>}
         {context && <p className="sentiment-context">
           {context.stance_version === 2 && <><strong>{t('Stance on event')}</strong> · {t(capitalize(context.stance))}<br/></>}
           {(context.source_post_stance || context.stance_target === 'source_post') && <>

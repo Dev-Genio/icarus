@@ -1,5 +1,6 @@
 """Publish the dashboard's read data without moving collector or visitor state."""
 
+import json
 import logging
 import sqlite3
 from contextlib import ExitStack, contextmanager
@@ -8,6 +9,7 @@ import psycopg
 from psycopg.rows import dict_row
 
 from .emotions import expressed_emotion
+from .hashtags import extract_hashtags
 from .store import database, now, stamp
 
 
@@ -21,7 +23,7 @@ TABLES = {
     "event_discussion_links": ("event_id platform source_id", "event_id platform source_id title url"),
     "reactions": ("platform source_id event_id", "platform source_id event_id person_category sentiment reaction url "
                   "posted_at analysis_method sentiment_target sentiment_reason context_reviewed:integer author_name "
-                  "decision_context emotion emotion_method"),
+                  "decision_context emotion emotion_method hashtags"),
     "regional_trends": ("region keyword started_at", "region keyword label started_at observed_at volume previous_volume previous_at"),
     "trend_articles": ("region keyword started_at url", "region keyword started_at url"),
     "trend_article_dates": ("url", "url"),
@@ -112,6 +114,7 @@ def initialize_publication(db):
             END IF;
         END;
         $grant$;
+        ALTER TABLE reactions ADD COLUMN IF NOT EXISTS hashtags text;
         CREATE INDEX IF NOT EXISTS events_search_idx ON events USING gin(search_document);
         CREATE INDEX IF NOT EXISTS event_reports_search_idx ON event_reports USING gin(search_document);
         CREATE INDEX IF NOT EXISTS events_time_idx ON events(occurred_at DESC, id);
@@ -129,7 +132,7 @@ def initialize_publication(db):
 def public_rows(local, table, columns):
     if table == "reactions":
         for row in local.execute(f"""
-            SELECT {columns}, source_text FROM reactions WHERE analysis_method != 'excluded'
+            SELECT {columns.removesuffix(", hashtags")}, source_text FROM reactions WHERE analysis_method != 'excluded'
         """):
             reaction = dict(row)
             source_text = reaction.pop("source_text")
@@ -137,7 +140,7 @@ def public_rows(local, table, columns):
             if reaction["emotion"] is None:
                 if emotion := expressed_emotion(text):
                     reaction.update(emotion=emotion, emotion_method="explicit")
-            yield tuple(reaction.values())
+            yield (*reaction.values(), json.dumps(extract_hashtags(text), ensure_ascii=False))
     else:
         yield from local.execute(f"SELECT {columns} FROM {table}")
 

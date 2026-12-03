@@ -1102,3 +1102,9 @@ body:has(.source-dialog[open]) { overflow: hidden; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { scroll-behavior: auto !important; }
 }
+
+.tag-explorer .breakdown-title { margin-top: 12px; }
+.tag-explorer .topic-nav, .reaction-hashtags { margin: 5px 0 9px; }
+.tag-explorer .topic-nav button[aria-pressed=true] { background: var(--active-surface); color: var(--active-text); }
+.tag-reaction-list p { overflow-wrap: anywhere; }
+.tag-reaction-list .topic-nav { margin-bottom: 0; }

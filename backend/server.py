@@ -445,7 +445,7 @@ def handler_for(path, mode, allow_simulation=False, neon_url=None):
                         self.respond({"error": "Event not found."}, HTTPStatus.NOT_FOUND)
                         return
                     limit = query.get("limit", ["20"])[0]
-                    if limit not in {"20", "60"}:
+                    if limit not in {"20", "60", "200"}:
                         self.respond({"error": "Invalid reaction limit."}, HTTPStatus.BAD_REQUEST)
                         return
                     if simulate:

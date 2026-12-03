@@ -6,6 +6,7 @@ from enum import StrEnum
 from pathlib import Path
 
 from .emotions import expressed_emotion
+from .hashtags import extract_hashtags
 from .keywords import initialize_keywords, keyword_context
 from .reaction_ownership import source_owned
 from .search_index import initialize_search, postgres_search_expression, search_expression
@@ -463,6 +464,7 @@ def event_reactions(db, event_id, hours, platform, person, limit=20, require_det
                       if postgres else f"""CASE WHEN r.emotion IS NULL THEN
                           CASE WHEN {EMOTION_LABEL} IS NOT NULL THEN 'explicit' END
                           ELSE COALESCE(r.emotion_method, analysis_method) END""")
+    tag_source = "to_jsonb(r)->>'hashtags'" if postgres else "r.source_text"
     filters = []
     params = []
     for field, value in (("platform", platform), ("person_category", person)):
@@ -480,12 +482,19 @@ def event_reactions(db, event_id, hours, platform, person, limit=20, require_det
         )
         SELECT platform, CAST(? AS TEXT) AS event_id, person_category, sentiment, reaction, url, posted_at, analysis_method,
                sentiment_target, sentiment_reason, context_reviewed, author_name, decision_context,
-               {emotion_label} AS emotion, {emotion_method} AS emotion_method
+               {emotion_label} AS emotion, {emotion_method} AS emotion_method, {tag_source} AS tag_source
         FROM ranked r WHERE reaction_rank=1 {reaction_filter}
         ORDER BY posted_at DESC, source_id LIMIT ?
     """, [event_id, event_id, event_id, *time_params, event_id, *params, limit])
-    return [dict(row) | {"decision_context": json.loads(row["decision_context"]) if row["decision_context"] else None,
+    result = []
+    for row in rows:
+        row = dict(row)
+        tag_value = row.pop("tag_source")
+        row["hashtags"] = (json.loads(tag_value) if postgres and tag_value is not None
+                           else extract_hashtags((None if postgres else tag_value) or row["reaction"]))
+        result.append(row)
+    return [row | {"decision_context": json.loads(row["decision_context"]) if row["decision_context"] else None,
                          "analysis_pending": row["analysis_method"] != "sample" and (
                              row["decision_context"] is None if require_detailed else
                              row["context_reviewed"] == 0 and row["analysis_method"] != "curated_sample")}
-            for row in rows]
+            for row in result]
