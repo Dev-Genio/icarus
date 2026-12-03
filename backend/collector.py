@@ -9,7 +9,7 @@ from difflib import SequenceMatcher
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from .decisions import Decisions
+from .decisions import Decisions, QwenDecisions
 from .discussion_search import collect_discussions
 from .news import article_summary, canonical_article, geotag, publisher_feeds, reaction_query
 from .model import DEFAULT_MODEL_URL, MODEL_SOURCE, Qwen
@@ -298,7 +298,7 @@ def analyze(path):
     else:
         state(path, MODEL_SOURCE, "disabled", "Local model disabled in the collector environment.")
     openai_key = os.environ.get("OPENAI_API_KEY")
-    discussion_model = Decisions(openai_key, path) if openai_key else model
+    discussion_model = Decisions(openai_key, path) if openai_key else (QwenDecisions(model) if model else None)
     if discussion_model:
         collect_discussions(path, discussion_model)
     if model:

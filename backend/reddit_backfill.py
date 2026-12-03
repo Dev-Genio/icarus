@@ -1,7 +1,6 @@
 import argparse
 import json
 import logging
-import os
 import re
 from collections import Counter, defaultdict
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -13,7 +12,7 @@ from threading import Event
 from urllib.error import HTTPError
 from urllib.parse import urlsplit
 
-from .decisions import Decisions
+from .decisions import decision_config, decision_model
 from .public_reactions import candidate
 from .sources import open_response
 from .store import database, initialize, now, save_reaction, source_state, stamp
@@ -221,9 +220,9 @@ def main():
     parser.add_argument("--days", type=int, default=7)
     parser.add_argument("--jobs", type=int, default=6)
     args = parser.parse_args()
-    key = os.environ.get("OPENAI_API_KEY")
-    if not key:
-        parser.error("Set OPENAI_API_KEY to verify event relevance.")
+    token, url = decision_config()
+    if not token and not url:
+        parser.error("Configure OPENAI_API_KEY or PPI_MODEL_BASE_URL to verify event relevance.")
     if args.days < 1 or not 1 <= args.jobs <= 12:
         parser.error("Use positive days and 1–12 jobs.")
     manifest = json.loads(args.manifest.read_text())
@@ -232,7 +231,7 @@ def main():
     clock = now()
     events, found, stats = gather(args.db, manifest, clock - timedelta(days=args.days), clock, args.jobs)
     print(f"Checked {stats['checked']} public comment embeds, verified {stats['verified']} in the date window.", flush=True)
-    model = Decisions(key, args.db)
+    model = decision_model(args.db, token, url)
     for event_id, posts in found.items():
         try:
             stats["reactions_added"] += review_and_save(args.db, model, events[event_id], posts)

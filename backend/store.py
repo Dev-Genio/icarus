@@ -109,6 +109,10 @@ def initialize(path):
                 event_id TEXT NOT NULL REFERENCES events(id), source_id TEXT NOT NULL,
                 url TEXT NOT NULL, discovered_at TEXT NOT NULL, PRIMARY KEY (event_id, source_id)
             );
+            CREATE TABLE IF NOT EXISTS public_reddit_thread_checks (
+                event_id TEXT NOT NULL REFERENCES events(id), source_id TEXT NOT NULL, checked_at TEXT NOT NULL,
+                PRIMARY KEY (event_id, source_id)
+            );
             CREATE TABLE IF NOT EXISTS public_social_backoff (
                 source TEXT PRIMARY KEY, retry_at TEXT NOT NULL
             );

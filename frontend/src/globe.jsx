@@ -1,11 +1,11 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { geoDistance, geoGraticule10, geoNaturalEarth1, geoOrthographic, geoPath } from 'd3-geo';
-import { feature, mesh } from 'topojson-client';
-import world from 'world-atlas/countries-110m.json';
+import { merge, mesh } from 'topojson-client';
+import world from './map-data/countries-india.topo.json';
 import Icon from './icons';
 import { trackAction } from './privacy';
 
-const land = feature(world, world.objects.land);
+const land = merge(world, world.objects.countries.geometries);
 const borders = mesh(world, world.objects.countries, (a, b) => a !== b);
 const grid = geoGraticule10();
 const sphere = { type: 'Sphere' };

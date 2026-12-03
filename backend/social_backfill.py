@@ -1,7 +1,6 @@
 import argparse
 import json
 import logging
-import os
 from collections import Counter, defaultdict
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import timedelta
@@ -11,8 +10,8 @@ from threading import Semaphore
 from urllib.error import HTTPError
 from urllib.parse import parse_qs, urljoin, urlsplit
 
-from .decisions import Decisions
-from .public_links import post_link, read_post
+from .decisions import decision_config, decision_model
+from .public_links import post_link, read_post, reddit_thread_id
 from .sources import open_response, public_url
 from .store import database, initialize, now, save_reaction, source_state, stamp
 
@@ -147,21 +146,23 @@ def discover_articles(articles, jobs, include_reddit=False):
     return found, stats
 
 
-def verify_and_save(path, model, event, embedded, threads, cutoff, until):
+def verify_and_save(path, model, event, embedded, threads, cutoff, until, *, x_limit=None, reddit_limit=None):
     event_id = event["id"]
     with database(path) as db:
         existing = {row[0] for row in db.execute("""
             SELECT source_id FROM reactions WHERE event_id=? AND platform='x'
             UNION SELECT source_id FROM public_social_reviews WHERE event_id=? AND platform='x'
         """, (event_id, event_id))}
-        known_threads = {row[0] for row in db.execute("""
-            SELECT source_id FROM event_discussion_links WHERE event_id=? AND platform='reddit'
-        """, (event_id,))}
+        known_threads = {reddit_thread_id(row[0]) for row in db.execute("""
+            SELECT url FROM event_discussion_links WHERE event_id=? AND platform='reddit'
+        """, (event_id,)) if post_link(row[0])}
+        known_threads.update(row[0] for row in db.execute("""
+            SELECT source_id FROM public_social_reviews WHERE event_id=? AND platform='reddit_thread'
+        """, (event_id,)))
     stats = Counter()
     evidence = []
-    for identity, (url, context) in embedded.items():
-        if identity in existing:
-            continue
+    unchecked = [(identity, evidence) for identity, evidence in embedded.items() if identity not in existing]
+    for identity, (url, context) in unchecked[:x_limit]:
         try:
             result = read_post("x", identity, url)
         except (OSError, ValueError):
@@ -199,10 +200,12 @@ def verify_and_save(path, model, event, embedded, threads, cutoff, until):
     for result in threads:
         parsed = post_link(result["url"])
         date = result.get("date")
-        if parsed and parsed[0] == "reddit" and parsed[1] not in known_threads and (not date or cutoff[:10] <= date <= until[:10]):
-            reddit.setdefault(parsed[1], (parsed[2], result.get("title") or "Reddit discussion"))
+        if parsed and parsed[0] == "reddit" and (not date or cutoff[:10] <= date <= until[:10]):
+            thread_id = reddit_thread_id(parsed[2])
+            if thread_id not in known_threads:
+                reddit.setdefault(thread_id, (parsed[1], parsed[2], result.get("title") or "Reddit discussion"))
     checked = []
-    for identity, (url, title) in reddit.items():
+    for identity, url, title in list(reddit.values())[:reddit_limit]:
         try:
             result = read_post("reddit", identity, url)
         except (OSError, ValueError):
@@ -216,6 +219,8 @@ def verify_and_save(path, model, event, embedded, threads, cutoff, until):
     with database(path) as db:
         links = [(event_id, "reddit", identity, url, title[:180])
                  for (identity, url, title), match in zip(checked, matches, strict=True) if match]
+        db.executemany("INSERT OR IGNORE INTO public_social_reviews VALUES (?, 'reddit_thread', ?)",
+                       ((event_id, reddit_thread_id(url)) for _, url, _ in checked))
         for link in links:
             stats["reddit_links_added"] += db.execute(
                 "INSERT OR IGNORE INTO event_discussion_links VALUES (?, ?, ?, ?, ?)", link).rowcount
@@ -232,9 +237,9 @@ def main():
     parser.add_argument("--manifest", type=Path, help="Additional related articles and dated public Reddit search results by event ID.")
     parser.add_argument("--manifest-only", action="store_true", help="Process only links supplied in the manifest.")
     args = parser.parse_args()
-    key = os.environ.get("OPENAI_API_KEY")
-    if not key:
-        parser.error("Set OPENAI_API_KEY to verify reaction and discussion relevance.")
+    token, url = decision_config()
+    if not token and not url:
+        parser.error("Configure OPENAI_API_KEY or PPI_MODEL_BASE_URL to verify reaction and discussion relevance.")
     if args.days < 1 or min(args.per_day, args.skip_per_day) < 0 or not 1 <= args.jobs <= 24:
         parser.error("Use positive days, nonnegative daily limits, and 1–24 jobs.")
     if args.manifest_only and not args.manifest:
@@ -249,7 +254,7 @@ def main():
                                         args.skip_per_day, manifest, args.manifest_only)
     print(f"Scanning {len({url for reports in articles.values() for url in reports})} articles for {len(events)} events from {cutoff}.", flush=True)
     embedded, stats = discover_articles(articles, args.jobs)
-    model = Decisions(key, args.db)
+    model = decision_model(args.db, token, url)
     relevant = [event_id for event_id in events if embedded.get(event_id) or manifest.get(event_id, {}).get("reddit")]
     with ThreadPoolExecutor(max_workers=min(4, args.jobs)) as pool:
         tasks = {pool.submit(verify_and_save, args.db, model, events[event_id], embedded[event_id],

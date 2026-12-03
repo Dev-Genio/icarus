@@ -28,6 +28,10 @@ def post_link(value):
     return None
 
 
+def reddit_thread_id(url):
+    return urlsplit(url).path.split("/")[4]
+
+
 def read_post(platform, identity, url):
     if platform == "reddit":
         data = request("https://www.reddit.com/oembed", {"url": url}, timeout=5)

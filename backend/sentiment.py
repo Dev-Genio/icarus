@@ -2,16 +2,14 @@ import argparse
 import fcntl
 import json
 import logging
-import os
 import re
 from datetime import timedelta
 from pathlib import Path
 
-from .decisions import Decisions
-from .model import DEFAULT_MODEL_URL, Qwen
+from .decisions import decision_config, decision_model
 from .store import database, initialize, now, reaction_window, source_state, stamp, story_id
 
-SOURCE = "Qwen contextual sentiment"
+SOURCE = "Qwen reaction analysis"
 DECISIONS_SOURCE = "OpenAI Decisions reaction analysis"
 BATCH_SIZE = 8
 X_HANDLE = re.compile(r"https://(?:x|twitter)\.com/([A-Za-z0-9_]+)/status/")
@@ -90,8 +88,7 @@ def pending_batch(db, limit, event_id, detailed=False):
 
 def review_reactions(path, limit=BATCH_SIZE, *, event_id=None, report=False):
     path = Path(path)
-    openai_key = os.environ.get("OPENAI_API_KEY")
-    url = os.environ.get("PPI_MODEL_BASE_URL", DEFAULT_MODEL_URL)
+    openai_key, url = decision_config()
     if not openai_key and not url:
         return
     source = DECISIONS_SOURCE if openai_key else SOURCE
@@ -105,12 +102,12 @@ def review_reactions(path, limit=BATCH_SIZE, *, event_id=None, report=False):
         while limit is None or checked < limit:
             size = BATCH_SIZE if limit is None else min(limit-checked, BATCH_SIZE)
             with database(path) as db:
-                event, candidates = pending_batch(db, size, event_id, detailed=bool(openai_key))
+                event, candidates = pending_batch(db, size, event_id, detailed=True)
             if not candidates:
                 break
             try:
                 if model is None:
-                    model = Decisions(openai_key, path) if openai_key else Qwen(url)
+                    model = decision_model(path, openai_key, url)
                 checked += review_batch(path, model, event, candidates)
             except (OSError, ValueError, KeyError) as exc:
                 with database(path) as db:

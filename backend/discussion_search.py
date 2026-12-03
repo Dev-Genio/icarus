@@ -1,13 +1,11 @@
 import argparse
 import logging
-import os
 import re
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta
 from pathlib import Path
 
-from .decisions import Decisions
-from .model import DEFAULT_MODEL_URL, Qwen
+from .decisions import decision_config, decision_model
 from .news import INDIA_FEEDS
 from .public_reactions import (
     BLUESKY_API, INDIA_BLUESKY, article_key, bluesky_links, bluesky_replies, classify, forum_replies,
@@ -141,12 +139,11 @@ def main():
     parser.add_argument("--event", required=True)
     parser.add_argument("--query")
     args = parser.parse_args()
-    openai_key = os.environ.get("OPENAI_API_KEY")
-    model_url = os.environ.get("PPI_MODEL_BASE_URL", DEFAULT_MODEL_URL)
+    openai_key, model_url = decision_config()
     if not openai_key and not model_url:
         parser.error("Configure OPENAI_API_KEY or PPI_MODEL_BASE_URL.")
     initialize(args.db)
-    model = Decisions(openai_key, args.db) if openai_key else Qwen(model_url)
+    model = decision_model(args.db, openai_key, model_url)
     count = search_discussions(args.db, model, args.event, args.query)
     print(f"Added {count} public replies.")
 

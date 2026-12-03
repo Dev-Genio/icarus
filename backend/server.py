@@ -485,7 +485,7 @@ def main():
     parser.add_argument("--simulate-reactions", action="store_true", help="Enable switching to generated examples alongside real reactions.")
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", default=8000, type=int)
-    parser.add_argument("--interval", default=10, type=int, help="Minimum seconds between the starts of live polls.")
+    parser.add_argument("--interval", default=600, type=int, help="Minimum seconds between headline polls.")
     parser.add_argument("--poll-ttl", default=20, type=int, help="Maximum seconds per live events/reactions poll.")
     operation = parser.add_mutually_exclusive_group()
     operation.add_argument("--collect-once", action="store_true", help="Collect once without serving.")
@@ -533,7 +533,8 @@ def run(args, mode, path):
 
     with ThreadingHTTPServer((args.host, args.port), handler_for(path, mode, args.simulate_reactions, neon_url)) as http:
         if mode == "live" and not args.read_only:
-            jobs = [(("headlines", "reactions"), args.interval, args.poll_ttl)]
+            jobs = [(("headlines",), args.interval, args.poll_ttl)]
+            jobs.append((("reactions",), 10, args.poll_ttl))
             jobs.append((("trends",), 600, 100))
             jobs.append((("analysis",), 45, 300))
             jobs.append((("topics",), 10, 180))

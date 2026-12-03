@@ -11,8 +11,8 @@ from pathlib import Path
 from urllib.parse import urljoin
 from xml.etree import ElementTree
 
-from .decisions import Decisions
-from .public_links import post_link
+from .decisions import decision_config, decision_model
+from .public_links import post_link, reddit_thread_id
 from .reddit_backfill import TIMEOUT_SOURCE, comment_link, gather, review_and_save
 from .social_backfill import discover_articles, verify_and_save
 from .sources import open_response, request
@@ -79,8 +79,6 @@ def collect_event(path, model, event, links, clock, days, extra):
     reddit = {}
     comments = {link: None for link in extra.get("comments", []) if comment_link(link)}
     with database(path) as db:
-        known = [row[0] for row in db.execute(
-            "SELECT url FROM event_discussion_links WHERE event_id=? AND platform='reddit'", (event_id,))]
         pending = db.execute("""
             SELECT url FROM public_reddit_pending WHERE event_id=? ORDER BY discovered_at, source_id LIMIT 24
         """, (event_id,)).fetchall()
@@ -95,7 +93,7 @@ def collect_event(path, model, event, links, clock, days, extra):
                 if comment_link(canonical):
                     comments.setdefault(canonical, None)
                 thread = thread_location(canonical)
-                reddit.setdefault(thread.split("/")[5], {"url": thread})
+                reddit.setdefault(reddit_thread_id(thread), {"url": thread})
 
     for url, context in links.values():
         add(url, context)
@@ -103,7 +101,7 @@ def collect_event(path, model, event, links, clock, days, extra):
         add(url, "Public search result")
     if not extra.get("skip_search"):
         query = model.discussion_query(event)
-        searches = (("reddit", lambda: reddit_links(REDDIT + "/search/", {"q": query, "t": "week"})),
+        searches = (("reddit", lambda: reddit_links(REDDIT + "/search/", {"q": query, "t": "week", "sort": "new"})),
                     ("reddit", lambda: indexed_links(query, "reddit")),
                     ("x", lambda: indexed_links(query, "x")))
         for platform, search in searches:
@@ -116,13 +114,24 @@ def collect_event(path, model, event, links, clock, days, extra):
             for url in results[:10]:
                 add(url, "Public search result")
 
-    stats.update(verify_and_save(path, model, event, dict(list(embedded.items())[:12]),
-                                 list(reddit.values())[:8], stamp(cutoff), stamp(clock)))
+    stats.update(verify_and_save(path, model, event, embedded, list(reddit.values()),
+                                 stamp(cutoff), stamp(clock), x_limit=12, reddit_limit=8))
     with database(path) as db:
-        known += [row[0] for row in db.execute(
-            "SELECT url FROM event_discussion_links WHERE event_id=? AND platform='reddit'", (event_id,))]
-    thread_urls = {url.split("/")[5]: thread_location(url) for url in known}
-    for thread_id, url in list(thread_urls.items())[:12]:
+        threads = db.execute("""
+            SELECT d.source_id, d.url
+            FROM event_discussion_links d
+            LEFT JOIN public_reddit_thread_checks c
+                ON c.event_id=d.event_id AND c.source_id=d.source_id
+            WHERE d.event_id=? AND d.platform='reddit'
+            ORDER BY c.checked_at IS NOT NULL, c.checked_at, d.source_id
+            LIMIT 12
+        """, (event_id,)).fetchall()
+    for source_id, url in threads:
+        url = thread_location(url)
+        thread_id = reddit_thread_id(url)
+        with database(path) as db:
+            db.execute("INSERT OR REPLACE INTO public_reddit_thread_checks VALUES (?, ?, ?)",
+                       (event_id, source_id, stamp(clock)))
         try:
             results = reddit_links(url)
         except (OSError, ValueError):
@@ -140,10 +149,10 @@ def collect_event(path, model, event, links, clock, days, extra):
 
 
 def collect_public_social(path, days=7, limit=8, manifest=None):
-    token = os.environ.get("OPENAI_API_KEY")
-    if not token:
+    token, url = decision_config()
+    if not token and not url:
         with database(path) as db:
-            source_state(db, SOURCE, "unconfigured", "OpenAI Decisions is required for event relevance.")
+            source_state(db, SOURCE, "unconfigured", "Configure OpenAI Decisions or Qwen to verify event relevance.")
         return Counter()
     with Path(path).with_suffix(".public-social.lock").open("a") as lock:
         try:
@@ -151,7 +160,7 @@ def collect_public_social(path, days=7, limit=8, manifest=None):
         except BlockingIOError:
             logging.info("Public social collection is already running.")
             return Counter()
-        return collect_batch(path, Decisions(token, path), days, limit, manifest)
+        return collect_batch(path, decision_model(path, token, url), days, limit, manifest)
 
 
 def collect_batch(path, model, days, limit, manifest):
@@ -175,16 +184,20 @@ def collect_batch(path, model, days, limit, manifest):
                          LEFT JOIN public_social_checks c ON c.event_id=e.id
                          WHERE e.id LIKE 'news-%' AND e.occurred_at BETWEEN ? AND ?
                            AND (c.event_id IS NULL OR c.next_check_at<=? OR c.report_count < coalesce(r.n,0))
+                     ), revisits AS (
+                         SELECT id FROM eligible WHERE next_check_at<=?
+                         ORDER BY next_check_at, id LIMIT ?
                      ), backlog AS (
-                         SELECT id FROM eligible WHERE NOT pending_comments
-                         ORDER BY next_check_at IS NOT NULL, occurred_at, id LIMIT ?
+                         SELECT id FROM eligible WHERE NOT pending_comments AND next_check_at IS NULL
+                         ORDER BY occurred_at, id LIMIT ?
                      )
                 SELECT * FROM eligible
-                ORDER BY pending_comments DESC, id IN (SELECT id FROM backlog) DESC,
+                ORDER BY id IN (SELECT id FROM revisits) DESC, pending_comments DESC,
+                         id IN (SELECT id FROM backlog) DESC,
                          known_thread DESC, next_check_at IS NOT NULL, occurred_at DESC, id
                 LIMIT ?
             """, (TIMEOUT_SOURCE, stamp(clock), stamp(clock - timedelta(days=days)), stamp(clock), stamp(clock),
-                  limit // 4, limit)).fetchall()
+                  stamp(clock), max(1, limit // 4) if limit > 1 else 0, limit // 4, limit)).fetchall()
         else:
             rows = []
             for event_id in manifest:
@@ -216,7 +229,11 @@ def collect_batch(path, model, days, limit, manifest):
                 if pause:
                     retry = max(timedelta(minutes=1), datetime.fromisoformat(pause[0]) - now())
             elif not any(count for key, count in result.items() if key.endswith(("_failures", "_unavailable"))):
-                retry = timedelta(minutes=1) if manifest is None and event["pending_comments"] else timedelta(hours=12)
+                if manifest is None and event["pending_comments"]:
+                    retry = timedelta(minutes=1)
+                else:
+                    age = clock - datetime.fromisoformat(event["occurred_at"])
+                    retry = timedelta(hours=2 if age < timedelta(days=2) else 6)
         except (OSError, ValueError, KeyError) as exc:
             logging.warning("Public social verification for %s: %s", event_id, type(exc).__name__)
             result = Counter(event_failures=1)
@@ -234,7 +251,7 @@ def collect_batch(path, model, days, limit, manifest):
             ("_failures", "_unavailable", "_without_visible_comments", "_deferred", "_rate_limited"))) else "connected"
         source_state(db, SOURCE if manifest is None else "Public social verification backfill", state,
                      f"Checked {len(rows)} events and {stats['articles']} articles. "
-                     f"Added {stats['reddit_reactions_added']} Reddit comments and {stats['x_reactions_added']} X posts. "
+                     f"Added {stats['reddit_links_added']} Reddit threads, {stats['reddit_reactions_added']} Reddit comments and {stats['x_reactions_added']} X posts. "
                      f"Search surfaced {stats['reddit_search_links']} Reddit links and {stats['x_search_links']} X links. "
                      f"Reddit returned no visible comments on {stats['reddit_threads_without_visible_comments']} thread pages. "
                      f"Deferred {stats['reddit_comments_deferred'] + stats['reddit_comments_rate_limited']} comments for retry.")

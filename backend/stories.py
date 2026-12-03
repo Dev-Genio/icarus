@@ -1,13 +1,12 @@
 import argparse
 import fcntl
 import logging
-import os
 import re
 from collections import Counter, defaultdict
 from datetime import datetime, timedelta
 from pathlib import Path
 
-from .decisions import Decisions, DecisionsBudgetReached
+from .decisions import DecisionsBudgetReached, decision_config, decision_model
 from .news import STOP_WORDS
 from .search_index import search_expression
 from .store import database, initialize, now, source_state, stamp, story_id
@@ -140,15 +139,15 @@ def group_batch(path, model, limit, query=None):
 
 
 def collect_stories(path, limit=30, query=None, wait=False):
-    token = os.environ.get("OPENAI_API_KEY")
-    if not token:
+    token, url = decision_config()
+    if not token and not url:
         return 0, 0
     with Path(path).with_suffix(".stories.lock").open("a") as lock:
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | (0 if wait else fcntl.LOCK_NB))
         except BlockingIOError:
             return 0, 0
-        return group_batch(path, Decisions(token, path), limit, query)
+        return group_batch(path, decision_model(path, token, url), limit, query)
 
 
 def main():
