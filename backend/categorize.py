@@ -2,27 +2,32 @@ import argparse
 import fcntl
 import logging
 import os
+from datetime import timedelta
 from pathlib import Path
 
 from .decisions import Decisions
 from .model import DEFAULT_MODEL_URL, Qwen
-from .store import database, initialize, source_state
+from .store import database, initialize, now, source_state, stamp
 
 SOURCE = "Qwen news topics"
 BATCH_SIZE = 20
 TOPIC_REVISION = 2
 
 
-def pending_news(db, limit):
+def pending_news(db, limit, *, reacted_only=False):
     return db.execute("""
         SELECT e.id, e.title, e.summary FROM events e
         LEFT JOIN news_topics q ON q.event_id = e.id
         WHERE e.id LIKE 'news-%' AND (q.revision IS NULL OR q.revision != ?)
+          AND (? = 0 OR EXISTS (
+              SELECT 1 FROM reactions r WHERE r.event_id=e.id AND r.posted_at>=?
+              AND r.analysis_method NOT IN ('sample', 'excluded')
+          ))
         ORDER BY CASE e.category WHEN 'Military & War' THEN 0 WHEN 'Sports' THEN 1 ELSE 2 END,
                  CASE q.topic WHEN 'Military & War' THEN 0 WHEN 'Sports' THEN 0 ELSE 1 END,
                  e.occurred_at DESC, e.id
         LIMIT ?
-    """, (TOPIC_REVISION, limit)).fetchall()
+    """, (TOPIC_REVISION, reacted_only, stamp(now() - timedelta(days=7)), limit)).fetchall()
 
 
 def categorize_batch(path, model, rows):
@@ -65,12 +70,12 @@ def categorize_news(path, limit=BATCH_SIZE, *, report=False):
         while limit is None or completed < limit:
             batch_size = BATCH_SIZE if limit is None else min(BATCH_SIZE, limit - completed)
             with database(path) as db:
-                rows = pending_news(db, batch_size)
+                rows = pending_news(db, batch_size, reacted_only=bool(openai_key) and not report)
             if not rows:
                 break
             try:
                 if model is None:
-                    model = Decisions(openai_key) if openai_key else Qwen(url)
+                    model = Decisions(openai_key, path) if openai_key else Qwen(url)
                 categorize_batch(path, model, rows)
             except (OSError, ValueError, KeyError) as exc:
                 with database(path) as db:

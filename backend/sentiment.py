@@ -110,7 +110,7 @@ def review_reactions(path, limit=BATCH_SIZE, *, event_id=None, report=False):
                 break
             try:
                 if model is None:
-                    model = Decisions(openai_key) if openai_key else Qwen(url)
+                    model = Decisions(openai_key, path) if openai_key else Qwen(url)
                 checked += review_batch(path, model, event, candidates)
             except (OSError, ValueError, KeyError) as exc:
                 with database(path) as db:

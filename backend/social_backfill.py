@@ -158,7 +158,7 @@ def verify_and_save(path, model, event, embedded, threads, cutoff, until):
             SELECT source_id FROM event_discussion_links WHERE event_id=? AND platform='reddit'
         """, (event_id,))}
     stats = Counter()
-    reactions, evidence = [], []
+    evidence = []
     for identity, (url, context) in embedded.items():
         if identity in existing:
             continue
@@ -174,17 +174,27 @@ def verify_and_save(path, model, event, embedded, threads, cutoff, until):
         if cutoff <= post["posted_at"] <= until:
             evidence.append(post | {"discussion_context": context})
     stats["x_verified_candidates"] = len(evidence)
-    by_id = {post["source_id"]: post for post in evidence}
-    labels = (label for offset in range(0, len(evidence), REVIEW_BATCH_SIZE)
-              for label in model.reactions(event, evidence[offset:offset + REVIEW_BATCH_SIZE]))
-    for label in labels:
-        post = by_id[label["source_id"]]
-        reactions.append(dict(platform="x", source_id=post["source_id"], event_id=event_id,
-                              person_category=label["person_category"], sentiment=label["sentiment"],
-                              emotion=label["emotion"], source_text=post["text"], reaction=post["text"],
-                              discussion_context=post["discussion_context"], url=post["url"], posted_at=post["posted_at"],
-                              context_reviewed=1, analysis_method=model.method, author_name=post.get("author_name"),
-                              parent_text=post.get("parent_text"), decision_context=label.get("decision_context")))
+    for offset in range(0, len(evidence), REVIEW_BATCH_SIZE):
+        batch = evidence[offset:offset + REVIEW_BATCH_SIZE]
+        by_id = {post["source_id"]: post for post in batch}
+        reactions = []
+        for label in model.reactions(event, batch):
+            post = by_id[label["source_id"]]
+            reactions.append(dict(platform="x", source_id=post["source_id"], event_id=event_id,
+                                  person_category=label["person_category"], sentiment=label["sentiment"],
+                                  emotion=label["emotion"], source_text=post["text"], reaction=post["text"],
+                                  discussion_context=post["discussion_context"], url=post["url"], posted_at=post["posted_at"],
+                                  context_reviewed=1, analysis_method=model.method, author_name=post.get("author_name"),
+                                  parent_text=post.get("parent_text"), decision_context=label.get("decision_context")))
+        with database(path) as db:
+            before = db.total_changes
+            for reaction in reactions:
+                save_reaction(db, reaction)
+            stats["x_reactions_added"] += db.total_changes - before
+            db.executemany("INSERT OR IGNORE INTO public_social_reviews VALUES (?, 'x', ?)",
+                           ((event_id, identity) for identity in by_id))
+            db.executemany("INSERT OR IGNORE INTO event_discussion_links VALUES (?, 'x', ?, ?, ?)",
+                           ((event_id, row["source_id"], row["url"], row["reaction"][:180]) for row in reactions))
     reddit = {}
     for result in threads:
         parsed = post_link(result["url"])
@@ -204,20 +214,11 @@ def verify_and_save(path, model, event, embedded, threads, cutoff, until):
             stats["reddit_embed_failures"] += 1
     matches = model.discussion_matches(event, [{"headline": title, "context": ""} for _, _, title in checked])
     with database(path) as db:
-        before = db.total_changes
-        for reaction in reactions:
-            save_reaction(db, reaction)
-        stats["x_reactions_added"] = db.total_changes - before
-        db.executemany("INSERT OR IGNORE INTO public_social_reviews VALUES (?, 'x', ?)",
-                       ((event_id, identity) for identity in by_id))
         links = [(event_id, "reddit", identity, url, title[:180])
                  for (identity, url, title), match in zip(checked, matches, strict=True) if match]
-        for reaction in reactions:
-            links.append((event_id, "x", reaction["source_id"], reaction["url"], reaction["reaction"][:180]))
         for link in links:
-            added = db.execute("INSERT OR IGNORE INTO event_discussion_links VALUES (?, ?, ?, ?, ?)", link).rowcount
-            if link[1] == "reddit":
-                stats["reddit_links_added"] += added
+            stats["reddit_links_added"] += db.execute(
+                "INSERT OR IGNORE INTO event_discussion_links VALUES (?, ?, ?, ?, ?)", link).rowcount
     return stats
 
 
@@ -248,7 +249,7 @@ def main():
                                         args.skip_per_day, manifest, args.manifest_only)
     print(f"Scanning {len({url for reports in articles.values() for url in reports})} articles for {len(events)} events from {cutoff}.", flush=True)
     embedded, stats = discover_articles(articles, args.jobs)
-    model = Decisions(key)
+    model = Decisions(key, args.db)
     relevant = [event_id for event_id in events if embedded.get(event_id) or manifest.get(event_id, {}).get("reddit")]
     with ThreadPoolExecutor(max_workers=min(4, args.jobs)) as pool:
         tasks = {pool.submit(verify_and_save, args.db, model, events[event_id], embedded[event_id],

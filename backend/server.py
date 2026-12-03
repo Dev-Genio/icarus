@@ -5,6 +5,7 @@ import json
 import logging
 import os
 import re
+import signal
 import tempfile
 import threading
 from datetime import datetime, timedelta
@@ -561,4 +562,5 @@ def run(args, mode, path):
 
 
 if __name__ == "__main__":
+    signal.signal(signal.SIGTERM, signal.default_int_handler)
     main()

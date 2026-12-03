@@ -58,6 +58,10 @@ When `OPENAI_API_KEY` is exported from `.env`, Icarus uses OpenAI Decisions to l
 
 ## Connect additional sources and reaction analysis
 
+OpenAI Decisions defaults to 60 attempted requests per UTC day and five per UTC hour, shared across workers and manual backfills that use the same SQLite database. Topic, location, and story-grouping requests together can use up to 12 of the daily requests and one per hour under the defaults. Automatic paid topic and location review focuses on articles with recent reactions. Publisher feeds and URL-matched public reactions keep collecting when the cap is reached. Reactions that require paid relevance checks can be delayed until budget is available.
+
+Set `PPI_DECISIONS_DAILY_CALLS`, `PPI_DECISIONS_HOURLY_CALLS`, and `PPI_DECISIONS_DAILY_NEWS_CALLS` in the collector's environment to tune these limits. Set the daily or hourly limit to zero to pause paid Decisions calls. The limits count attempts, including timeouts, and usage from other installations or API clients is outside this collector's budget.
+
 Python 3.11 is recommended for the live dependencies. Install FFmpeg for stream collection, then install the Python extras and Chromium.
 
 ```sh

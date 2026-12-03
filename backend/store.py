@@ -67,6 +67,9 @@ def initialize(path):
             CREATE TABLE IF NOT EXISTS discussion_checks (
                 event_id TEXT PRIMARY KEY REFERENCES events(id), checked_at TEXT NOT NULL
             );
+            CREATE TABLE IF NOT EXISTS decisions_usage (
+                hour TEXT PRIMARY KEY, calls INTEGER NOT NULL, news_calls INTEGER NOT NULL
+            );
             CREATE TABLE IF NOT EXISTS news_location_checks (
                 event_id TEXT PRIMARY KEY REFERENCES events(id)
             );

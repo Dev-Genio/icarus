@@ -151,7 +151,7 @@ def collect_public_social(path, days=7, limit=8, manifest=None):
         except BlockingIOError:
             logging.info("Public social collection is already running.")
             return Counter()
-        return collect_batch(path, Decisions(token), days, limit, manifest)
+        return collect_batch(path, Decisions(token, path), days, limit, manifest)
 
 
 def collect_batch(path, model, days, limit, manifest):

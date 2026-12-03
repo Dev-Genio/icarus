@@ -298,7 +298,7 @@ def analyze(path):
     else:
         state(path, MODEL_SOURCE, "disabled", "Local model disabled in the collector environment.")
     openai_key = os.environ.get("OPENAI_API_KEY")
-    discussion_model = Decisions(openai_key) if openai_key else model
+    discussion_model = Decisions(openai_key, path) if openai_key else model
     if discussion_model:
         collect_discussions(path, discussion_model)
     if model:

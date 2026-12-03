@@ -5,5 +5,7 @@
 .vercel/
 __pycache__/
 data/
+handoff/
+ops/macos/private.tar.gz.*
 frontend/node_modules/
 frontend/dist/

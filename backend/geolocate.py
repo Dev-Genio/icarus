@@ -19,7 +19,7 @@ def pending_locations(db, limit, reacted_only):
     return db.execute("""
         WITH activity AS (
             SELECT event_id, COUNT(*) AS total FROM reactions
-            WHERE posted_at >= ? AND analysis_method != 'excluded'
+            WHERE posted_at >= ? AND analysis_method NOT IN ('sample', 'excluded')
             GROUP BY event_id
         )
         SELECT e.id, e.title, e.summary, e.publisher FROM events e
@@ -53,9 +53,11 @@ def locate_batch(path, model, rows):
         return mapped
 
 
-def locate_news(path, limit=BATCH_SIZE, *, reacted_only=False, report=False):
+def locate_news(path, limit=BATCH_SIZE, *, reacted_only=None, report=False):
     path = Path(path)
     openai_key = os.environ.get("OPENAI_API_KEY")
+    if reacted_only is None:
+        reacted_only = bool(openai_key)
     url = os.environ.get("PPI_MODEL_BASE_URL", DEFAULT_MODEL_URL)
     source = "OpenAI Decisions event locations" if openai_key else SOURCE
     if not openai_key and not url:
@@ -75,7 +77,7 @@ def locate_news(path, limit=BATCH_SIZE, *, reacted_only=False, report=False):
                 break
             try:
                 if model is None:
-                    model = Decisions(openai_key) if openai_key else Qwen(url)
+                    model = Decisions(openai_key, path) if openai_key else Qwen(url)
                 mapped += locate_batch(path, model, rows)
             except (OSError, ValueError, KeyError) as exc:
                 with database(path) as db:

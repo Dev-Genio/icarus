@@ -7,7 +7,7 @@ from collections import Counter, defaultdict
 from datetime import datetime, timedelta
 from pathlib import Path
 
-from .decisions import Decisions
+from .decisions import Decisions, DecisionsBudgetReached
 from .news import STOP_WORDS
 from .search_index import search_expression
 from .store import database, initialize, now, source_state, stamp, story_id
@@ -112,7 +112,13 @@ def group_batch(path, model, limit, query=None):
                     roots.add(root)
                     pairs.append((event, by_id[root]))
         matches = defaultdict(list)
-        for (event, candidate), match in zip(pairs, model.story_matches(pairs), strict=True):
+        try:
+            labels = model.story_matches(pairs)
+        except DecisionsBudgetReached as exc:
+            with database(path) as db:
+                source_state(db, SOURCE, "degraded", str(exc))
+            break
+        for (event, candidate), match in zip(pairs, labels, strict=True):
             if match:
                 matches[event["id"]].append(candidate["id"])
         with database(path) as db:
@@ -127,8 +133,9 @@ def group_batch(path, model, limit, query=None):
                 known[event_id] = root
                 grouped += root != event_id
                 checked += 1
-    with database(path) as db:
-        source_state(db, SOURCE, "connected", f"Checked {checked} headlines and grouped {grouped} as related coverage.")
+    else:
+        with database(path) as db:
+            source_state(db, SOURCE, "connected", f"Checked {checked} headlines and grouped {grouped} as related coverage.")
     return checked, grouped
 
 
@@ -141,7 +148,7 @@ def collect_stories(path, limit=30, query=None, wait=False):
             fcntl.flock(lock, fcntl.LOCK_EX | (0 if wait else fcntl.LOCK_NB))
         except BlockingIOError:
             return 0, 0
-        return group_batch(path, Decisions(token), limit, query)
+        return group_batch(path, Decisions(token, path), limit, query)
 
 
 def main():

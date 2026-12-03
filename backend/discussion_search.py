@@ -146,7 +146,7 @@ def main():
     if not openai_key and not model_url:
         parser.error("Configure OPENAI_API_KEY or PPI_MODEL_BASE_URL.")
     initialize(args.db)
-    model = Decisions(openai_key) if openai_key else Qwen(model_url)
+    model = Decisions(openai_key, args.db) if openai_key else Qwen(model_url)
     count = search_discussions(args.db, model, args.event, args.query)
     print(f"Added {count} public replies.")
 

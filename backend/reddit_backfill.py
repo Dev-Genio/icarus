@@ -232,7 +232,7 @@ def main():
     clock = now()
     events, found, stats = gather(args.db, manifest, clock - timedelta(days=args.days), clock, args.jobs)
     print(f"Checked {stats['checked']} public comment embeds, verified {stats['verified']} in the date window.", flush=True)
-    model = Decisions(key)
+    model = Decisions(key, args.db)
     for event_id, posts in found.items():
         try:
             stats["reactions_added"] += review_and_save(args.db, model, events[event_id], posts)

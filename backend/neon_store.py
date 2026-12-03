@@ -1,6 +1,7 @@
 """Publish the dashboard's read data without moving collector or visitor state."""
 
 import logging
+import sqlite3
 from contextlib import ExitStack, contextmanager
 
 import psycopg
@@ -29,7 +30,8 @@ TABLES = {
 
 
 def connect(url, read=False):
-    db = psycopg.connect(url, connect_timeout=5, row_factory=dict_row)
+    db = psycopg.connect(url, connect_timeout=5, keepalives_idle=30, keepalives_interval=10,
+                         keepalives_count=3, row_factory=dict_row)
     try:
         transaction = "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY;" if read else ""
         timeout = "12s" if read else "60s"
@@ -177,6 +179,6 @@ def publish_loop(path, url, stop):
     while not stop.is_set():
         try:
             publish(path, url)
-        except (OSError, psycopg.Error) as error:
+        except (OSError, psycopg.Error, sqlite3.Error) as error:
             logging.warning("Neon publication failed (%s). Keeping the previous publication.", type(error).__name__)
         stop.wait(60)
