@@ -1,9 +1,10 @@
 importScripts("bridge-config.js");
 const alarm = "icarus-fixed-list";
 const MINUTE = 60_000;
-const SITE_INTERVAL_MINUTES = 1;
-const SITE_INTERVAL = SITE_INTERVAL_MINUTES * MINUTE;
-const BLOCK_INTERVAL = 60 * MINUTE;
+const BATCH_INTERVAL = 5000;
+const MAX_TABS = 5;
+const MAX_PENDING = 8;
+const BACKOFF_MINUTES = [5, 15, 45];
 const PLATFORMS = {"www.reddit.com": "reddit", "x.com": "x"};
 let active;
 
@@ -13,8 +14,9 @@ function readPage() {
     ...Array.from(document.querySelectorAll('main h1, main h2, main [role="alert"], body > h1, body > h2'))
       .filter(element => element.getBoundingClientRect().height)
       .slice(0, 12).map(element => element.innerText),
+    ...(document.body?.innerText?.length < 500 ? [document.body.innerText] : []),
   ].join(" ");
-  if (/too many requests|rate limit exceeded|you are being rate limited|blocked by network security|access denied|verify (you are|that you are) human|just a moment|security check/i.test(notice)) {
+  if (/\b429\b|too many requests|rate limit exceeded|you are being rate limited|blocked by network security|access denied|verify (you are|that you are) human|just a moment|security check/i.test(notice)) {
     return [{blocked: true}];
   }
   if (location.hostname === "www.reddit.com") {
@@ -98,10 +100,53 @@ async function bridge(path, payload) {
   return response.json();
 }
 
-function selectTarget(jobs, platform, cursor) {
-  const candidates = jobs.filter(job => PLATFORMS[new URL(job.url).hostname] === platform);
-  const index = candidates.findIndex(job => job.url === cursor?.url && job.event === cursor?.event);
-  return candidates[(index + 1) % candidates.length];
+function chooseBatch(jobs, state, visited, now) {
+  const batch = [];
+  const capacity = Math.min(MAX_TABS, MAX_PENDING - state.outbox.length);
+  for (let i = 0; i < capacity; i++) {
+    const platforms = state.nextPlatform === "x" ? ["x", "reddit"] : ["reddit", "x"];
+    const platform = platforms.find(site => !(state.nextScan[site] > now) &&
+      (jobs.some(job => job.platform === site && !visited.has(job.url)) ||
+       (site === "reddit" && state.threadQueue.some(job => !visited.has(job.url))) ||
+       (site === "x" && now - state.trendScan >= 15 * MINUTE)));
+    if (!platform) break;
+
+    let job;
+    if (platform === "x" && now - state.trendScan >= 15 * MINUTE) {
+      state.trendScan = now;
+      job = {url: "https://x.com/explore/tabs/trending", platform, explore: true};
+    } else {
+      const queueIndex = platform === "reddit" ? state.threadQueue.findIndex(item => !visited.has(item.url)) : -1;
+      if (queueIndex !== -1) {
+        [job] = state.threadQueue.splice(queueIndex, 1);
+        job = {...job, platform};
+      } else {
+        const siteJobs = jobs.filter(item => item.platform === platform);
+        const previous = siteJobs.findIndex(item => item.url === state.cursor[platform]?.url &&
+          item.event === state.cursor[platform]?.event);
+        for (let offset = 1; offset <= siteJobs.length; offset++) {
+          const target = siteJobs[(previous + offset) % siteJobs.length];
+          if (visited.has(target.url)) continue;
+          job = target;
+          state.cursor[platform] = target;
+          break;
+        }
+      }
+    }
+    if (!job) break;
+    visited.add(job.url);
+    batch.push(job);
+    state.nextPlatform = platform === "reddit" ? "x" : "reddit";
+  }
+  return batch;
+}
+
+function applyBackoff(state, platform, now) {
+  const level = Math.min(state.blockLevel[platform] || 0, BACKOFF_MINUTES.length - 1);
+  const minutes = BACKOFF_MINUTES[level];
+  state.nextScan[platform] = now + minutes * MINUTE;
+  state.blockLevel[platform] = Math.min(level + 1, BACKOFF_MINUTES.length - 1);
+  return minutes;
 }
 
 async function flushCaptures(outbox) {
@@ -125,75 +170,102 @@ async function flushCaptures(outbox) {
 async function scanService() {
   const results = [];
   let captured = 0;
-  const scanCounts = {pages_opened: 0, pages_read: 0, pages_blocked: 0, reaction_candidates: 0, hashtags: 0};
+  const counts = {pages_opened: 0, pages_read: 0, pages_blocked: 0, reaction_candidates: 0, hashtags: 0};
   try {
-    const {nextScan = {}, cursor = {}, threadQueue = [], outbox = [], trends = [], trendScan = 0} =
-      await chrome.storage.local.get(["nextScan", "cursor", "threadQueue", "outbox", "trends", "trendScan"]);
-    captured += await flushCaptures(outbox);
-    const trendQuery = new URLSearchParams();
-    if (Date.now() - trendScan < 60 * MINUTE) {
-      for (const trend of trends) trendQuery.append("tag", trend);
-    }
-    const jobs = await bridge("targets?" + trendQuery);
-    for (const platform of ["reddit", "x"]) {
-      if (nextScan[platform] > Date.now()) {
-        results.push({source: platform, count: 0, error: "Cooldown until " + new Date(nextScan[platform]).toLocaleTimeString()});
-        continue;
+    const saved = await chrome.storage.local.get(
+      ["nextScan", "blockLevel", "cursor", "threadQueue", "outbox", "trends", "trendScan", "nextPlatform"]);
+    const state = Object.assign({
+      nextScan: {}, blockLevel: {}, cursor: {}, threadQueue: [], outbox: [],
+      trends: [], trendScan: 0, nextPlatform: "reddit",
+    }, saved);
+    if (!saved.blockLevel) {
+      for (const [platform, deadline] of Object.entries(state.nextScan)) {
+        if (deadline - Date.now() > MINUTE) applyBackoff(state, platform, Date.now());
       }
-      if (outbox.length >= 8) break;
-      const queued = platform === "reddit" ? threadQueue.shift() : undefined;
-      const explore = platform === "x" && Date.now() - trendScan >= 15 * MINUTE;
-      const job = explore ? {url: "https://x.com/explore/tabs/trending"} :
-        queued || selectTarget(jobs, platform, cursor[platform]);
-      if (!job) continue;
-      const {event, url} = job;
-      nextScan[platform] = Date.now() + SITE_INTERVAL;
-      if (!queued && !explore) cursor[platform] = job;
-      await chrome.storage.local.set({nextScan, cursor, threadQueue});
-      try {
-        if (explore) await chrome.storage.local.set({trendScan: Date.now()});
-        scanCounts.pages_opened++;
-        const rows = await scanUrl(url);
-        if (rows.length) scanCounts.pages_read++;
+      await chrome.storage.local.set({nextScan: state.nextScan, blockLevel: state.blockLevel});
+    }
+    const trendQuery = new URLSearchParams();
+    if (Date.now() - state.trendScan < 60 * MINUTE) {
+      for (const trend of state.trends) trendQuery.append("tag", trend);
+    }
+    const jobs = (await bridge("targets?" + trendQuery)).flatMap(job => {
+      const url = new URL(job.url);
+      const platform = url.protocol === "https:" && PLATFORMS[url.hostname];
+      return platform ? [{...job, platform}] : [];
+    });
+    const visited = new Set();
+    const stopAt = Date.now() + 110_000;
+    while (Date.now() < stopAt) {
+      captured += await flushCaptures(state.outbox);
+      const batch = chooseBatch(jobs, state, visited, Date.now());
+      if (!batch.length) break;
+      await chrome.storage.local.set(state);
+      const started = Date.now();
+      counts.pages_opened += batch.length;
+      const outcomes = await Promise.all(batch.map(async job => {
+        try {
+          return {job, rows: await scanUrl(job.url)};
+        } catch (error) {
+          return {job, rows: [], error: error.message};
+        }
+      }));
+      const blocked = new Map();
+      for (const {job, rows} of outcomes) {
+        if (rows.some(row => row.blocked) && !blocked.has(job.platform)) {
+          blocked.set(job.platform, applyBackoff(state, job.platform, Date.now()));
+        }
+      }
+      for (const {job, rows, error} of outcomes) {
+        const {event, url, platform, explore} = job;
         if (rows.some(row => row.blocked)) {
-          scanCounts.pages_blocked++;
-          scanCounts.pages_read--;
-          nextScan[platform] = Date.now() + BLOCK_INTERVAL;
-          await chrome.storage.local.set({nextScan});
-          results.push({source: url, count: 0, error: "Site access limited. Paused for one hour."});
+          counts.pages_blocked++;
+          results.push({source: url, count: 0, error: `Site limit. Paused for ${blocked.get(platform)} min.`});
           continue;
         }
+        if (error) {
+          results.push({source: url, count: 0, error});
+          continue;
+        }
+        if (rows.length) {
+          counts.pages_read++;
+          if (!blocked.has(platform)) state.blockLevel[platform] = 0;
+        }
         if (explore) {
-          const tags = rows.filter(row => row.trend).map(row => row.trend);
-          scanCounts.hashtags += tags.length;
-          await chrome.storage.local.set({trends: tags});
-          results.push({source: url, count: tags.length});
+          state.trends = rows.filter(row => row.trend).map(row => row.trend);
+          counts.hashtags += state.trends.length;
+          results.push({source: url, count: state.trends.length});
           continue;
         }
         for (const {thread} of rows.filter(row => row.thread)) {
-          if (threadQueue.length < 10 && !threadQueue.some(entry => entry.event === event && entry.url === thread)) {
-            threadQueue.push({event, url: thread});
+          if (state.threadQueue.length < 10 && !visited.has(thread) &&
+              !state.threadQueue.some(entry => entry.event === event && entry.url === thread)) {
+            state.threadQueue.push({event, url: thread});
           }
         }
         const reactions = rows.filter(row => row.url).slice(0, 50);
-        scanCounts.reaction_candidates += reactions.length;
-        if (reactions.length) outbox.push({event, rows: reactions});
-        await chrome.storage.local.set({outbox, threadQueue});
-        captured += await flushCaptures(outbox);
+        counts.reaction_candidates += reactions.length;
+        if (reactions.length) state.outbox.push({event, rows: reactions});
         results.push({source: url, count: reactions.length});
-      } catch (error) {
-        results.push({source: url, count: 0, error: error.message});
+      }
+      await chrome.storage.local.set(state);
+      await chrome.storage.local.set({results, captured});
+      const delay = BATCH_INTERVAL - (Date.now() - started);
+      if (delay > 0) await new Promise(resolve => setTimeout(resolve, delay));
+    }
+    for (const [platform, deadline] of Object.entries(state.nextScan)) {
+      if (deadline > Date.now()) {
+        results.push({source: platform, count: 0, error: "Cooldown until " + new Date(deadline).toLocaleTimeString()});
       }
     }
     await chrome.storage.local.set({results, captured, lastRun: new Date().toISOString()});
-    await bridge("scan", scanCounts).catch(console.error);
+    await bridge("scan", counts).catch(console.error);
   } catch (error) {
     await chrome.storage.local.set({results: [{source: "Icarus service", count: 0, error: error.message}]});
   }
 }
 
 async function schedule() {
-  await chrome.alarms.create(alarm, {periodInMinutes: SITE_INTERVAL_MINUTES});
+  await chrome.alarms.create(alarm, {periodInMinutes: 0.5});
   run().catch(console.error);
 }
 chrome.runtime.onInstalled.addListener(schedule);

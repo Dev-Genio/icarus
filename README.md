@@ -190,8 +190,9 @@ It starts a loopback-only LaunchAgent and prints the extension folder. In Chrome
 `chrome://extensions`, enable Developer mode, and select **Load unpacked** with that
 folder. Use the Chrome profile signed in to Reddit and X.
 
-The extension checks Icarus-provided targets once per minute per site, includes relevant
-X trending hashtags, and pauses a site for an hour on a visible access limit. It sends
+The extension checks Icarus-provided targets in batches of up to five tabs, with at least
+five seconds between batch starts. It includes relevant X trending hashtags and backs
+off an affected site for five, 15, then 45 minutes on repeated visible access limits. It sends
 reactions to the local collector for Qwen review. Chrome keeps its site cookies within
 the profile. The bridge generates its own local token at install time.
 

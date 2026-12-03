@@ -239,7 +239,8 @@ class Bridge(BaseHTTPRequestHandler):
             if self.path == "/scan":
                 names = ("pages_opened", "pages_read", "pages_blocked", "reaction_candidates", "hashtags")
                 counts = {name: payload.get(name, 0) for name in names}
-                if any(type(value) is not int or not 0 <= value <= 200 for value in counts.values()):
+                if any(type(value) is not int or not 0 <= value <= (6000 if name == "reaction_candidates" else 200)
+                       for name, value in counts.items()):
                     raise ValueError()
                 record("chrome_scan", **counts)
                 self.respond(200, {})
