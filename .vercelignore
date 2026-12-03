@@ -9,3 +9,6 @@ handoff/
 ops/macos/private.tar.gz.*
 frontend/node_modules/
 frontend/dist/
+ops/macos/chrome-bridge/
+ops/macos/chrome-extension/
+ops/macos/install-chrome-bridge.sh

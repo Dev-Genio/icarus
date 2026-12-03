@@ -7,6 +7,7 @@ from pathlib import Path
 
 from .emotions import expressed_emotion
 from .keywords import initialize_keywords, keyword_context
+from .reaction_ownership import source_owned
 from .search_index import initialize_search, postgres_search_expression, search_expression
 from .topics import event_topics
 
@@ -192,6 +193,9 @@ def initialize(path):
                 db.execute(f"ALTER TABLE reactions ADD COLUMN {name} {kind}")
         if "revision" not in {row["name"] for row in db.execute("PRAGMA table_info(news_topics)")}:
             db.execute("ALTER TABLE news_topics ADD COLUMN revision INTEGER NOT NULL DEFAULT 1")
+        if "revision" not in {row["name"] for row in db.execute("PRAGMA table_info(news_location_checks)")}:
+            db.execute("ALTER TABLE news_location_checks ADD COLUMN revision INTEGER NOT NULL DEFAULT 1")
+        exclude_source_posts(db)
         db.execute("DELETE FROM source_state WHERE source IN (?, ?)", ("Nex", "Muse Glimmer"))
         initialize_search(db)
         initialize_keywords(db)
@@ -207,7 +211,26 @@ def save_event(db, event):
     """, event)
 
 
+def exclude_source_posts(db):
+    rows = db.execute("""
+        SELECT r.platform,r.source_id,r.event_id,r.url AS reaction_url,r.author_name,
+               e.title,e.publisher,e.url
+        FROM reactions r JOIN events e ON e.id=r.event_id
+        WHERE r.analysis_method NOT IN ('excluded','sample') AND (r.author_name IS NOT NULL OR r.platform='x')
+    """)
+    owned = [(row["platform"], row["source_id"], row["event_id"]) for row in rows
+             if source_owned(row, {"url": row["reaction_url"], "author_name": row["author_name"]})]
+    db.executemany("""
+        UPDATE reactions SET analysis_method='excluded', context_reviewed=1
+        WHERE platform=? AND source_id=? AND event_id=?
+    """, owned)
+
+
 def save_reaction(db, reaction):
+    if reaction.get("author_name") or reaction["platform"] in {"x", "bluesky"}:
+        event = db.execute("SELECT title,publisher,url FROM events WHERE id=?", (reaction["event_id"],)).fetchone()
+        if event and source_owned(event, reaction):
+            return
     db.execute("""
         INSERT OR IGNORE INTO reactions
         (platform,source_id,event_id,person_category,sentiment,reaction,url,posted_at,analysis_method,
@@ -248,7 +271,10 @@ def snapshot(db, mode, hours, platform, person, selected_id=None, search="", reg
     db.execute("BEGIN")
     postgres = getattr(db, "postgres", False)
     emotion_label = "r.emotion" if postgres else EMOTION_LABEL
-    stance = "r.decision_context::jsonb ->> 'stance'" if postgres else "json_extract(r.decision_context,'$.stance')"
+    stored_stance = "r.decision_context::jsonb ->> 'stance'" if postgres else "json_extract(r.decision_context,'$.stance')"
+    stance_version = ("r.decision_context::jsonb ->> 'stance_version'" if postgres
+                      else "CAST(json_extract(r.decision_context,'$.stance_version') AS TEXT)")
+    stance = f"CASE WHEN {stance_version}='2' THEN {stored_stance} END"
     stance_target = ("r.decision_context::jsonb ->> 'stance_target'" if postgres
                      else "json_extract(r.decision_context,'$.stance_target')")
     selected_id = story_id(db, selected_id) if selected_id else None

@@ -1,0 +1,21 @@
+{
+  "manifest_version": 3,
+  "name": "Icarus Public Reactions",
+  "version": "0.2.4",
+  "permissions": [
+    "alarms",
+    "storage",
+    "scripting"
+  ],
+  "host_permissions": [
+    "https://www.reddit.com/*",
+    "https://x.com/*",
+    "http://127.0.0.1/*"
+  ],
+  "background": {
+    "service_worker": "worker.js"
+  },
+  "action": {
+    "default_popup": "panel.html"
+  }
+}

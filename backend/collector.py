@@ -5,13 +5,15 @@ import os
 import re
 from contextlib import ExitStack
 from datetime import datetime, timedelta
-from difflib import SequenceMatcher
 from pathlib import Path
 from urllib.parse import urlsplit
 
 from .decisions import Decisions, QwenDecisions
 from .discussion_search import collect_discussions
-from .news import article_summary, canonical_article, geotag, publisher_feeds, reaction_query
+from .news import (
+    article_key, article_summary, canonical_article, geotag, is_country_location, location_mentioned,
+    named_location, news_event_id, publisher_feeds, reaction_query,
+)
 from .model import DEFAULT_MODEL_URL, MODEL_SOURCE, Qwen
 from .public_links import collect_public_links
 from .sources import article_document, brave, clean, media_clip, published, reddit_posts, x_posts
@@ -40,10 +42,6 @@ def record_failure(path, source, exc):
     state(path, source, "error", detail)
 
 
-def text_key(value):
-    return " ".join(re.findall(r"[^\W_]+", value.casefold()))
-
-
 def confirm_publication(db, table, column, url, occurred_at):
     if db.execute("DELETE FROM trend_article_dates WHERE url = ?", (url,)).rowcount:
         db.execute(f"UPDATE {table} SET {column} = ? WHERE url = ?", (occurred_at, url))
@@ -57,21 +55,6 @@ def insert_headline(path, event, *, first_seen=False):
                 if not first_seen:
                     confirm_publication(db, "event_reports", "reported_at", event["url"], event["occurred_at"])
                 return
-            recent = db.execute("""
-                SELECT id, title FROM events WHERE occurred_at BETWEEN ? AND ?
-                AND id != ? AND category != 'Earthquakes' ORDER BY occurred_at DESC
-            """, (stamp(datetime.fromisoformat(event["occurred_at"]) - timedelta(hours=24)),
-                  stamp(datetime.fromisoformat(event["occurred_at"]) + timedelta(hours=24)),
-                  event["id"])).fetchall()
-            key = text_key(event["title"])
-            for row in recent:
-                similarity = SequenceMatcher(None, key, text_key(row["title"]))
-                if similarity.real_quick_ratio() >= .86 and similarity.quick_ratio() >= .86 and similarity.ratio() >= .86:
-                    db.execute("INSERT OR IGNORE INTO event_reports VALUES (?, ?, ?, ?, ?)",
-                               (event["url"], row["id"], event["title"], event["publisher"], event["occurred_at"]))
-                    if first_seen:
-                        db.execute("INSERT OR IGNORE INTO trend_article_dates VALUES (?)", (event["url"],))
-                    return
         existing = db.execute("SELECT 1 FROM events WHERE id = ?", (event["id"],)).fetchone()
         if existing and first_seen:
             return
@@ -114,34 +97,64 @@ def headline_candidates(path):
 
 
 def headlines(path, items=None):
+    with database(path) as db:
+        prior_events = {}
+        for row in db.execute("SELECT id,url FROM events WHERE id LIKE 'news-%' ORDER BY occurred_at,id"):
+            if identity := article_key(row["url"]):
+                prior_events.setdefault(identity, row["id"])
+        prior_reports = {identity: row["url"] for row in db.execute("SELECT url FROM event_reports")
+                         if (identity := article_key(row["url"]))}
     for item in headline_candidates(path) if items is None else items:
         url, title = canonical_article(item.get("url", "")), clean(item.get("title"))
         if not url or not title:
             continue
-        parts = urlsplit(url)
-        identity = parts.hostname.lower().removeprefix("www.") + parts.path.rstrip("/") + (f"?{parts.query}" if parts.query else "")
-        key = identify("news", identity)
+        identity = article_key(url)
+        first_seen = item.get("first_seen", False)
+        if identity in prior_reports:
+            if not first_seen and item.get("page_age"):
+                with database(path) as db:
+                    confirm_publication(db, "event_reports", "reported_at", prior_reports[identity],
+                                        published(item["page_age"]))
+            continue
+        key = prior_events.get(identity) or news_event_id(identity)
         description = article_summary(item.get("description"))
-        resolved_place = item.get("place") or geotag(title, description)
+        explicit = geotag(title, description)
+        resolved_place = explicit if explicit and not is_country_location(explicit["location"]) else (
+            item.get("place") or explicit)
         place = dict(location=None, lat=None, lon=None) | (resolved_place or item.get("fallback_place") or {})
         with database(path) as db:
             existing = db.execute(
-                "SELECT url, lat, id IN (SELECT event_id FROM enriched) AS enriched FROM events WHERE id = ?", (key,)
+                "SELECT url, location, lat FROM events WHERE id = ?",
+                (key,),
             ).fetchone()
             if existing is not None:
-                if not item.get("first_seen") and item.get("page_age"):
+                if not first_seen and item.get("page_age"):
                     confirm_publication(db, "events", "occurred_at", existing["url"], published(item["page_age"]))
-                if not existing["enriched"] and place["lat"] is not None and (resolved_place or existing["lat"] is None):
+                upgrade = is_country_location(existing["location"]) and not is_country_location(place["location"])
+                if place["lat"] is not None and (existing["lat"] is None or upgrade):
                     db.execute("""
                         UPDATE events SET location = :location, lat = :lat, lon = :lon WHERE id = :id
-                        AND (location IS NOT :location OR lat IS NOT :lat OR lon IS NOT :lon)
-                    """, dict(id=key, **place))
+                        AND (lat IS NULL OR location IS :previous_location)
+                    """, dict(id=key, previous_location=existing["location"], **place))
                 continue
         insert_headline(path, dict(id=key, category=event_topic(title, item["category"]), url=url,
-                                   publisher=item.get("publisher", parts.hostname),
+                                   publisher=item.get("publisher", urlsplit(url).hostname),
                                    occurred_at=published(item.get("page_age")), title=title,
-                                   summary=description[:700],
-                                   query=reaction_query(title) or title, **place), first_seen=item.get("first_seen", False))
+                                   summary=description[:700], query=reaction_query(title) or title, **place),
+                        first_seen=first_seen)
+        prior_events.setdefault(identity, key)
+
+
+def article_location(title, description, model_location):
+    place = geotag(title, description)
+    if place and not is_country_location(place["location"]):
+        return place
+    name, separator, country = (model_location or "").rpartition(",")
+    if separator and location_mentioned(name, f"{title} {description}"):
+        resolved = named_location(country, name)
+        if resolved and not is_country_location(resolved["location"]):
+            return resolved
+    return place
 
 
 def enrich_headlines(path, model):
@@ -190,6 +203,14 @@ def enrich_headlines(path, model):
                 with database(path) as db:
                     db.execute("UPDATE events SET query = :query, summary = :summary WHERE id = :id",
                                details | {"id": event["id"]})
+                    place = article_location(event["title"], description, details["location"])
+                    unlocated = not event["location"]
+                    upgrading = place and is_country_location(event["location"]) and not is_country_location(place["location"])
+                    if place and (unlocated or upgrading):
+                        db.execute("""
+                            UPDATE events SET location=:location, lat=:lat, lon=:lon
+                            WHERE id=:id AND location IS :previous_location
+                        """, dict(id=event["id"], previous_location=event["location"], **place))
                     db.execute("INSERT OR IGNORE INTO enriched VALUES (?)", (event["id"],))
                 state(path, MODEL_SOURCE, "connected", f"LM Studio · {model.model}")
             except Exception as exc:

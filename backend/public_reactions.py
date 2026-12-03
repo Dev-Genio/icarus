@@ -8,6 +8,7 @@ from html.parser import HTMLParser
 from xml.etree import ElementTree
 from urllib.parse import quote, urlsplit
 
+from .news import article_key
 from .sources import clean, open_response, published, request
 from .store import Person, Sentiment, database, now, save_reaction, source_state, stamp
 
@@ -39,14 +40,6 @@ ROLES = {
     Person.RESEARCHER: r"researcher|scientist|academic",
     Person.AFFECTED: r"nearby resident|local resident|resident of\b|affected resident|affected worker",
 }
-
-
-def article_key(url):
-    parts = urlsplit(url or "")
-    host = (parts.hostname or "").removeprefix("www.")
-    if host == "bbc.com":
-        host = "bbc.co.uk"
-    return host, parts.path.rstrip("/")
 
 
 def candidate(platform, source_id, url, text, timestamp, discussion_context=None, *, author_name=None, parent_text=None):
@@ -184,10 +177,11 @@ class OutboundLinks(HTMLParser):
 
 
 def linked_events(events):
-    by_link = {article_key(event["url"]): event for event in events}
+    by_link = {key: event for event in events if (key := article_key(event["url"]))}
     for event in events:
         for link in event.get("additional_links", []):
-            by_link.setdefault(article_key(link), event)
+            if key := article_key(link):
+                by_link.setdefault(key, event)
     return by_link
 
 

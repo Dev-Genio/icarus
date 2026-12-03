@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Icarus | Collector operations</title>
+<link rel="stylesheet" href="/console.css">
+<script defer src="/console.js"></script>
+</head>
+<body>
+<main>
+  <header class="masthead">
+    <div class="masthead-copy"><h1>Icarus</h1><p>Collector operations</p></div>
+    <div class="status"><span id="connection" class="pill" role="status">Connecting</span><time id="updated"></time></div>
+  </header>
+
+  <section class="metrics" aria-label="Collection totals">
+    <article><h2>Stories</h2><strong id="events">—</strong><p id="reports">Publisher articles</p></article>
+    <article><h2>Saved reactions</h2><strong id="reactions">—</strong><p id="recent-reactions">Posted in the last 24 h</p></article>
+    <article><h2>Chrome URL visits</h2><strong id="visits">—</strong><p id="visit-detail">Past hour</p></article>
+    <article><h2>Qwen generation speed</h2><strong id="speed">—</strong><p id="speed-detail">Estimated output tokens per second</p></article>
+  </section>
+
+  <div class="grid">
+    <section class="panel wide">
+      <div class="panel-heading"><h2>Collection activity</h2><span class="muted">Past 24 hours · source timestamps</span></div>
+      <div class="activity">
+        <div><h3>Publisher articles</h3><canvas id="article-chart" role="img" aria-label="Hourly publisher article counts"></canvas></div>
+        <div><h3>Public reactions</h3><canvas id="reaction-chart" role="img" aria-label="Hourly reaction counts"></canvas></div>
+      </div>
+      <p id="activity-detail" class="muted"></p>
+    </section>
+    <section class="panel">
+      <div class="panel-heading"><h2>Qwen inference</h2><span class="muted">Past hour</span></div>
+      <dl id="model-stats" class="model-stats"></dl>
+      <canvas id="throughput" role="img" aria-label="Estimated Qwen output generation speed over the past hour"></canvas>
+      <p id="model-summary" class="muted"></p>
+    </section>
+    <section class="panel">
+      <div class="panel-heading"><h2>Chrome capture</h2><span class="muted">Past hour</span></div>
+      <div id="pipeline" class="pipeline"></div>
+      <dl id="discovery"></dl>
+    </section>
+    <section class="panel">
+      <div class="panel-heading"><h2>Headline translations</h2><span id="translation-workers" class="pill">—</span></div>
+      <p id="translations-summary" class="muted"></p>
+      <div id="languages" class="bars"></div>
+    </section>
+    <section class="panel">
+      <div class="panel-heading"><h2>Collector checks</h2><span class="muted" id="db-state"></span></div>
+      <div id="sources"></div>
+    </section>
+  </div>
+</main>
+</body>
+</html>

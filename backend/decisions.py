@@ -6,18 +6,33 @@ import re
 from .emotions import Emotion
 from .model import DEFAULT_MODEL_URL, Qwen
 from .news import ALIASES, CITIES, COUNTRIES, COUNTRY_LABELS, reaction_query
+from .reaction_ownership import source_owned
 from .sources import request
 from .store import Person, Sentiment, database, now
 from .topics import TOPICS
 
 
 STANCE_CHOICES = {
-    "supports": "Endorses the main claim or supports the central action.",
-    "opposes": "Disagrees with the main claim or opposes the central action.",
+    "supports": "Explicitly approves of, endorses, or defends the action or outcome under review.",
+    "opposes": "Explicitly condemns, rejects, or argues against the action or outcome under review.",
     "mixed": "Explicitly supports some aspects and opposes others.",
     "unclear": "Relevant, but no position is expressed or it cannot be determined.",
-    "unrelated": "Adds nothing about the event or source post.",
+    "unrelated": "Adds nothing about the event or its discussion.",
 }
+SOURCE_STANCE_CHOICES = {
+    "supports": "Explicitly agrees with the parent post or accepts its claim as true.",
+    "opposes": "Explicitly disagrees with the parent post or rejects its claim as false.",
+    "mixed": "Agrees with some claims in the parent post and disagrees with others.",
+    "unclear": "Addresses the post without a clear opinion on its claim.",
+    "unrelated": "Does not address the parent post or its claim.",
+}
+STANCE_VERSION = 2
+OWNERSHIP_CHOICES = {"public": "Independent or insufficient evidence of ownership.",
+                     "source_owned": "Publisher, organizer, team or organization behind the story posting in its own capacity."}
+REPORT_CONFIRMATION = re.compile(
+    r"(?:i agree(?: that)? |yes,? )?(?:the (?:report|article|account) (?:is|was) "
+    r"(?:accurate|correct|true|confirmed)|that confirms the report)[.!]?", re.I
+)
 TONE_CHOICES = {
     Sentiment.POSITIVE: "Favorable or approving language in the text itself.",
     Sentiment.NEUTRAL: "Factual or emotionally neutral language, or balanced positive and negative tone.",
@@ -100,6 +115,7 @@ class DecisionQuestions:
     detailed_reactions = True
 
     def reactions(self, event, candidates):
+        candidates = [post for post in candidates if not source_owned(event, post)]
         if not candidates:
             return []
         questions = []
@@ -111,24 +127,42 @@ class DecisionQuestions:
             text = post["text"][:1000]
             parent = (post.get("parent_text") or "")[:600]
             posts.append(dict(index=index, text=text, reader_name=(post.get("author_name") or "")[:100] or None,
-                              source_post=parent or None, thread=(post.get("discussion_context") or "")[:450]))
+                              account_url=post.get("url"), source_post=parent or None,
+                              thread=(post.get("discussion_context") or "")[:450]))
             questions.append(question(index, "tone", "reaction text", (
-                "Classify the tone conveyed by the reader's own words, including sarcasm. "
-                "Do not use the source post's tone or treat agreement as positive by itself."
+                "Read only this reply's text field. Classify its emotional or evaluative wording, including sarcasm. "
+                "Ignore the headline, event, source post and thread when labeling tone. A factual confirmation such as "
+                "'I agree the report is accurate' is neutral, even if the underlying event is tragic. "
+                "'This was cruel and disgraceful' is negative. 'I'm delighted this finally happened' is positive."
             ), TONE_CHOICES))
             if parent:
                 questions.append(question(index, "source_tone", "source post", (
                     "Classify the tone of the source post itself. Ignore the reader's reply."
                 ), TONE_CHOICES))
+                questions.append(question(index, "source_stance", "the author of post", (
+                    "Compare the reply to source_post only. If the source post says officials confirmed an event "
+                    "and the reply says 'The report is accurate, but the action was wrong', choose supports. "
+                    "The reply can agree with the source post's factual claim while opposing the event itself. "
+                    "Ignore the reply's approval or criticism of the event when choosing this label."
+                ), SOURCE_STANCE_CHOICES))
+            questions.append(question(index, "ownership", "the author of post", (
+                "Choose source_owned only when an account name, handle, or explicit self-identification "
+                "shows the post was written in the official capacity of the publisher, team, organizer, "
+                "or organization directly behind the story. Fans, independent journalists and ordinary "
+                "participants are public. First-person plural alone is insufficient."
+            ), OWNERSHIP_CHOICES))
             questions.append(question(index, "emotion", "the author of post", (
                 "Choose the strongest emotion clearly expressed about the event, independent of stance. "
                 "Use thread context only to interpret the reply. Ignore emotions attributed to someone else, "
                 "and never infer emotion from the headline alone."
             ), EMOTION_CHOICES))
             questions.append(question(index, "stance", "the author of post", (
-                "If source_post is supplied, judge whether the reader supports its main claim. Otherwise judge "
-                "support for the central action or outcome in the reported event. Use context to interpret "
-                "sarcasm and references. Judge the reader's position independently of their tone."
+                "Judge the author's stated position on the central action or outcome in the headline itself. "
+                "Use the parent post to resolve references or sarcasm only. Agreement that something happened, "
+                "agreement with a headline or counterclaim, and praise for reporting do not imply approval of the action. "
+                "For a reported bombing, 'That confirms the report' is unclear, 'The bombing was justified' supports, "
+                "and 'No one should bomb civilians' opposes. Use unclear when the reader does not take a position "
+                "on the action itself, even if their tone is strongly positive or negative."
             ), STANCE_CHOICES))
             questions.append(question(index, "person", "the author of post", (
                 "Use reader_name to identify whose role is under review. Choose a role only when their own "
@@ -152,23 +186,29 @@ class DecisionQuestions:
                 "A stance on this issue, especially praise or criticism of a country or project, is insufficient."
             ), POLITICAL_CHOICES))
         labels = self.answer_choices({
-            "event": {field: event[field] for field in ("title", "summary", "category", "location") if field in event.keys()},
+            "event": {field: event[field] for field in ("title", "summary", "category", "location", "publisher", "url") if field in event.keys()},
             "posts": posts,
         }, questions, purpose="reaction")
         reviewed = []
         for index, post in enumerate(candidates):
+            if labels[f"ownership_{index}"] == "source_owned":
+                continue
             stance = labels[f"stance_{index}"]
-            if stance == "unrelated" and not post.get("context_reviewed"):
+            confirms_report = REPORT_CONFIRMATION.fullmatch(post["text"].strip()) is not None
+            if stance == "unrelated" and not post.get("context_reviewed") and not confirms_report:
                 continue
             nationality = labels.get(f"nationality_{index}", "unknown")
             residence = labels.get(f"residence_{index}", "unknown")
             reviewed.append(dict(
                 platform=post["platform"], source_id=post["source_id"], emotion=labels[f"emotion_{index}"],
-                sentiment=labels[f"tone_{index}"], person_category=labels[f"person_{index}"],
+                sentiment=Sentiment.NEUTRAL if confirms_report else labels[f"tone_{index}"],
+                person_category=labels[f"person_{index}"],
                 decision_context=dict(
                     post_sentiment=labels.get(f"source_tone_{index}", labels["headline_tone_0"]),
-                    stance="unclear" if stance == "unrelated" else stance,
-                    stance_target="source_post" if post.get("parent_text") else "event",
+                    stance="unclear" if confirms_report or stance == "unrelated" else stance,
+                    stance_target="event",
+                    stance_version=STANCE_VERSION,
+                    source_post_stance=labels.get(f"source_stance_{index}"),
                     nationality=COUNTRY_LABELS.get(nationality, nationality),
                     residence_country=COUNTRY_LABELS.get(residence, residence),
                     political_leaning=labels[f"politics_{index}"],
@@ -217,7 +257,11 @@ class DecisionQuestions:
         questions = [question(index, "story", "article pair", (
             "Match only when both headlines primarily describe the same specific development, announcement, incident "
             "or result, so one headline could substitute for the other on an event card. Summaries may clarify the "
-            "headlines but shared background is insufficient. Coverage prompted by an event has a separate story "
+            "headlines but shared background is insufficient. Require the same principal named people, teams, or "
+            "organizations acting in the same roles. If the stories name different opponents or involve different "
+            "fixtures or test matches, choose different even when the same team, tournament, or league appears in both. "
+            "A shared term such as Coppa Italia or test is not evidence of a shared event. "
+            "Coverage prompted by an event has a separate story "
             "when its focus is advice, retrospection, market reaction, a later response, separate result, or new "
             "allegation. Example: 'Investor dies at 96' and 'Legendary investor dead at 96' match; 'His four money "
             "rules' and 'Where will his estate go?' are separate. When uncertain, choose different."

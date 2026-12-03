@@ -1,0 +1,262 @@
+"""Loopback bridge between the Chrome capture extension and Icarus."""
+import hmac
+import json
+import os
+import logging
+import re
+import sqlite3
+import sys
+import threading
+from concurrent.futures import ThreadPoolExecutor
+from datetime import UTC, datetime, timedelta
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import parse_qs, urlencode, urlsplit
+
+APP = Path(os.environ.get("ICARUS_APP_DIR", "/Library/Application Support/Icarus"))
+DB = APP / "data/live.sqlite3"
+sys.path.insert(0, str(APP))
+
+from backend.local_metrics import record
+from backend.decisions import decision_config, decision_model
+from backend.public_links import post_link, reddit_thread_id
+from backend.public_reactions import candidate
+from backend.reddit_backfill import comment_link
+from backend.store import database, save_reaction, stamp
+from dashboard import console_status
+
+PORT = 18746
+TOKEN = (Path(__file__).resolve().parent / "token").read_text().strip()
+POOL = ThreadPoolExecutor(max_workers=1)
+SLOTS = threading.BoundedSemaphore(3)
+
+
+STOP_WORDS = set("after with from about will have says over into amid this what when where latest breaking live updates report more today".split())
+
+
+def search_terms(title):
+    terms = re.findall(r"[^\W_]+(?:['’-][^\W_]+)*", title.split("|")[0], re.UNICODE)
+    useful = [word for word in terms if len(word) >= 3 and word.casefold() not in STOP_WORDS]
+    proper = [word for word in useful if word[:1].isupper() or word.isdigit()]
+    return " ".join(list(dict.fromkeys(proper + useful))[:4])
+
+
+def matching_hashtag(tags, headlines):
+    for tag in tags:
+        folded = tag.casefold().replace("_", "")
+        if len(folded) < 6:
+            continue
+        for headline in headlines:
+            terms = re.findall(r"[^\W_]+", headline.casefold())
+            phrases = {"".join(terms[i:i + n]) for i in range(len(terms)) for n in range(2, 6)}
+            if folded in phrases or re.search(r"(?<!\w)#" + re.escape(tag) + r"(?!\w)", headline, re.I):
+                return tag
+    return None
+
+
+def targets(hashtags=()):
+    clock = datetime.now(UTC)
+    with database(DB) as db:
+        events = db.execute("""
+            WITH recent AS (
+                SELECT id, title, occurred_at, category,
+                       row_number() OVER (PARTITION BY category ORDER BY occurred_at DESC, id) AS category_rank
+                FROM events
+                WHERE id LIKE 'news-%' AND occurred_at BETWEEN ? AND ?
+            )
+            SELECT id, title FROM recent
+            ORDER BY category_rank > 2, occurred_at DESC, id LIMIT 16
+        """, (stamp(clock - timedelta(days=2)), stamp(clock))).fetchall()
+        jobs = []
+        for event in events:
+            event_id = event["id"]
+            thread_links = db.execute("""
+                SELECT url FROM event_discussion_links WHERE event_id=? AND platform='reddit'
+                ORDER BY rowid DESC LIMIT 2
+            """, (event_id,)).fetchall()
+            reports = db.execute("""
+                SELECT title FROM event_reports WHERE event_id=? ORDER BY reported_at DESC LIMIT 6
+            """, (event_id,)).fetchall()
+            terms = search_terms(event["title"])
+            tag = matching_hashtag(hashtags, [event["title"], *(row["title"] for row in reports)])
+            urls = [row["url"] for row in thread_links]
+            if terms:
+                urls.append("https://www.reddit.com/search/?" + urlencode({"q": terms, "sort": "new", "t": "week"}))
+                urls.append("https://x.com/search?" + urlencode({"q": terms, "f": "live"}))
+            if tag:
+                urls.append("https://x.com/search?" + urlencode({"q": "#" + tag, "f": "live"}))
+            jobs.extend({"event": event_id, "url": url} for url in urls)
+    return jobs
+
+
+def import_batch(event_id, rows):
+    try:
+        with database(DB) as db:
+            event = db.execute("SELECT * FROM events WHERE id=?", (event_id,)).fetchone()
+            known = {(row[0], row[1]) for row in db.execute(
+                "SELECT platform,source_id FROM public_social_reviews WHERE event_id=?", (event_id,))}
+        if not event:
+            return
+        clock = datetime.now(UTC)
+        posts = {}
+        for item in rows[:80]:
+            if not isinstance(item, dict) or not isinstance(item.get("url"), str):
+                continue
+            link = post_link(item["url"])
+            if not link:
+                continue
+            platform, identity, url = link
+            context = None
+            if platform == "reddit":
+                comment = comment_link(url)
+                if not comment:
+                    continue
+                identity = comment[1]
+                context = str(item.get("threadTitle") or "")[:240]
+            try:
+                date = datetime.fromisoformat(item.get("timestamp", ""))
+            except (TypeError, ValueError):
+                continue
+            body = item.get("text")
+            if ((platform, identity) in known or not date.tzinfo or
+                    not clock - timedelta(days=7) <= date <= clock or not isinstance(body, str)):
+                continue
+            row = candidate(platform, identity, url, body[:4000], date.isoformat(), context,
+                            author_name=item.get("author"))
+            if row:
+                posts[platform, identity] = row
+        if not posts:
+            return
+        _, model_url = decision_config()
+        if not model_url:
+            raise ValueError("Local Qwen is required.")
+        model = decision_model(DB, None, model_url)
+        samples = list(posts.values())
+        for start in range(0, len(samples), 12):
+            sample = samples[start:start + 12]
+            # X and Reddit IDs occupy separate namespaces in the database.
+            by_id = {str(index): row for index, row in enumerate(sample)}
+            labels = model.reactions(dict(event), [row | {"source_id": key} for key, row in by_id.items()])
+            with database(DB) as db:
+                before = db.total_changes
+                for label in labels:
+                    row = by_id[label["source_id"]]
+                    save_reaction(db, dict(
+                        platform=row["platform"], source_id=row["source_id"], event_id=event_id,
+                        url=row["url"], posted_at=row["posted_at"], reaction=row["text"],
+                        source_text=row["text"], author_name=row.get("author_name"),
+                        discussion_context=row.get("discussion_context"), context_reviewed=1,
+                        person_category=label["person_category"], sentiment=label["sentiment"],
+                        emotion=label["emotion"], analysis_method=model.method,
+                        decision_context=label.get("decision_context")))
+                saved = db.total_changes - before
+                db.executemany("INSERT OR IGNORE INTO public_social_reviews VALUES (?, ?, ?)",
+                               ((event_id, row["platform"], row["source_id"]) for row in sample))
+            record("chrome_review", reviewed=len(sample), accepted=len(labels), saved=saved)
+            logging.info("Reviewed %s Chrome reactions for %s; accepted %s", len(sample), event_id, len(labels))
+    except Exception:
+        logging.exception("Chrome capture import failed for %s", event_id)
+    finally:
+        SLOTS.release()
+
+
+class Bridge(BaseHTTPRequestHandler):
+    def setup(self):
+        super().setup()
+        self.connection.settimeout(8)
+
+    def respond(self, status, payload):
+        body = json.dumps(payload).encode()
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def authorized(self):
+        return (self.headers.get("Host") == f"127.0.0.1:{PORT}" and
+                hmac.compare_digest(self.headers.get("Authorization", "").encode(), ("Bearer " + TOKEN).encode()))
+
+    def console_get(self, path):
+        top_level = path == "/console" and self.headers.get("Sec-Fetch-Mode") == "navigate"
+        if (self.headers.get("Host") != f"127.0.0.1:{PORT}"
+                or not top_level and self.headers.get("Sec-Fetch-Site") in {"cross-site", "same-site"}):
+            self.respond(403, {})
+            return
+        if path == "/console/status":
+            try:
+                self.respond(200, console_status())
+            except sqlite3.Error:
+                self.respond(503, {"error": "Collector database is temporarily unavailable."})
+            return
+        filename, content_type = {
+            "/console": ("dashboard.html", "text/html"),
+            "/console.css": ("dashboard.css", "text/css"),
+            "/console.js": ("dashboard.js", "text/javascript"),
+            "/console/cormorant.woff2": ("cormorant-garamond.woff2", "font/woff2"),
+            "/console/source-sans.woff2": ("source-sans-3.woff2", "font/woff2"),
+            "/console/engraving.jpg": ("icarus-engraving.jpg", "image/jpeg"),
+        }[path]
+        body = Path(__file__).with_name(filename).read_bytes()
+        self.send_response(200)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Content-Security-Policy", "default-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_GET(self):
+        path = urlsplit(self.path).path
+        if path in {"/console", "/console/status", "/console.css", "/console.js",
+                    "/console/cormorant.woff2", "/console/source-sans.woff2", "/console/engraving.jpg"}:
+            self.console_get(path)
+        elif not self.authorized():
+            self.respond(403, {})
+        elif urlsplit(self.path).path == "/targets":
+            values = parse_qs(urlsplit(self.path).query).get("tag", [])[:24]
+            tags = [value for value in values if re.fullmatch(r"[^\W]{3,48}", value)]
+            self.respond(200, targets(tags))
+        else:
+            self.respond(404, {})
+
+    def do_POST(self):
+        if not self.authorized():
+            self.respond(403, {})
+            return
+        if self.path not in {"/capture", "/scan"}:
+            self.respond(404, {})
+            return
+        try:
+            length = int(self.headers.get("Content-Length", "0"))
+            if not 0 < length <= 512_000 or self.headers.get_content_type() != "application/json":
+                raise ValueError()
+            payload = json.loads(self.rfile.read(length))
+            if not isinstance(payload, dict):
+                raise ValueError()
+            if self.path == "/scan":
+                names = ("pages_opened", "pages_read", "pages_blocked", "reaction_candidates", "hashtags")
+                counts = {name: payload.get(name, 0) for name in names}
+                if any(type(value) is not int or not 0 <= value <= 200 for value in counts.values()):
+                    raise ValueError()
+                record("chrome_scan", **counts)
+                self.respond(200, {})
+                return
+            event, rows = payload["event"], payload["rows"]
+            if not isinstance(event, str) or not re.fullmatch(r"news-[0-9a-f]+", event) or not isinstance(rows, list):
+                raise ValueError()
+        except (ValueError, TypeError, KeyError):
+            self.respond(400, {})
+            return
+        if not SLOTS.acquire(blocking=False):
+            self.respond(429, {})
+            return
+        POOL.submit(import_batch, event, rows)
+        self.respond(202, {})
+
+
+if __name__ == "__main__":
+    logging.basicConfig(level=logging.INFO)
+    ThreadingHTTPServer(("127.0.0.1", PORT), Bridge).serve_forever()

@@ -78,7 +78,7 @@ def search_discussions(path, model, event_id=None, query=None):
         links = {article_key(event["url"])}
         links.update(article_key(row[0]) for row in db.execute(
             "SELECT url FROM event_reports WHERE event_id = ?", (event["id"],)))
-        links.discard(("", ""))
+        links.discard(None)
 
     since = max(earliest, stamp(datetime.fromisoformat(event["occurred_at"]) - timedelta(days=3)))
     upper = stamp(clock + timedelta(minutes=5))

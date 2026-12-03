@@ -181,3 +181,21 @@ For individual Reddit comments found in public search, run `python -m backend.re
 Person categories are `affected_participant`, `industry_professional`, `journalist`, `public_official`, `researcher`, `member_of_public`, and `unknown`. Roles use explicit evidence in the post. Neutral includes mixed, unclear, and factual reactions. Markers use approximate city or country coordinates, and events without a clear location stay in the list. Counts describe the sampled posts. They do not measure the general population or establish a causal relationship.
 
 Qwen scores the author's stance toward the event using the headline, summary, and available discussion context. The Reactions tab shows the subject and reason for each reviewed label. Unrelated replies are excluded. Reactions awaiting review are visible and only reviewed or curated labels contribute to the sentiment breakdown. To review a specific event, run `python -m backend.sentiment --event EVENT_ID`.
+
+### Chrome reactions and the local operations dashboard
+
+With the current Mac collector installed and Qwen available in LM Studio, run
+`./ops/macos/install-chrome-bridge.sh` from a terminal in the logged-in Mac user account.
+It starts a loopback-only LaunchAgent and prints the extension folder. In Chrome, open
+`chrome://extensions`, enable Developer mode, and select **Load unpacked** with that
+folder. Use the Chrome profile signed in to Reddit and X.
+
+The extension checks Icarus-provided targets once per minute per site, includes relevant
+X trending hashtags, and pauses a site for an hour on a visible access limit. It sends
+reactions to the local collector for Qwen review. Chrome keeps its site cookies within
+the profile. The bridge generates its own local token at install time.
+
+Open [Icarus Operations](http://127.0.0.1:18746/console) for collection, translations,
+scraping, and Qwen timing. The dashboard refreshes every five seconds. Its Qwen generation
+estimate uses the streamed output window, with full-request throughput and latency shown
+separately. The dashboard and Chrome extension run on the Mac.

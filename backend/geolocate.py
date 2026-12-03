@@ -7,29 +7,32 @@ from pathlib import Path
 
 from .decisions import Decisions
 from .model import DEFAULT_MODEL_URL, Qwen
-from .news import named_location
+from .news import COUNTRY_NAMES, geotag, is_country_location, location_mentioned, named_location
 from .store import database, initialize, now, source_state, stamp
 
 SOURCE = "Qwen event locations"
 BATCH_SIZE = 8
+LOCATION_REVISION = 2
 
 
 def pending_locations(db, limit, reacted_only):
     cutoff = stamp(now() - timedelta(days=7))
-    return db.execute("""
+    country_slots = ",".join("?" for _ in COUNTRY_NAMES)
+    return db.execute(f"""
         WITH activity AS (
             SELECT event_id, COUNT(*) AS total FROM reactions
             WHERE posted_at >= ? AND analysis_method NOT IN ('sample', 'excluded')
             GROUP BY event_id
         )
-        SELECT e.id, e.title, e.summary, e.publisher FROM events e
+        SELECT e.id, e.title, e.summary, e.publisher, e.location FROM events e
         LEFT JOIN news_location_checks c ON c.event_id = e.id
         LEFT JOIN activity a ON a.event_id = e.id
-        WHERE e.id LIKE 'news-%' AND (e.lat IS NULL OR e.lon IS NULL) AND c.event_id IS NULL
+        WHERE e.id LIKE 'news-%' AND (e.lat IS NULL OR e.lon IS NULL OR lower(e.location) IN ({country_slots}))
+          AND (c.event_id IS NULL OR c.revision<?)
           AND (e.occurred_at >= ? OR a.total > 0) AND (? = 0 OR a.total > 0)
         ORDER BY COALESCE(a.total, 0) DESC, e.occurred_at DESC, e.id
         LIMIT ?
-    """, (cutoff, cutoff, reacted_only, limit)).fetchall()
+    """, (cutoff, *COUNTRY_NAMES, LOCATION_REVISION, cutoff, reacted_only, limit)).fetchall()
 
 
 def locate_batch(path, model, rows):
@@ -43,13 +46,19 @@ def locate_batch(path, model, rows):
     with database(path) as db:
         mapped = 0
         for row, label in zip(rows, labels, strict=True):
-            place = named_location(label["country"], label["place"])
-            if place:
+            explicit = geotag(row["title"], row["summary"])
+            name = label["place"] if location_mentioned(label["place"], f"{row['title']} {row['summary']}") else None
+            place = explicit if explicit and not is_country_location(explicit["location"]) else (
+                named_location(label["country"], name) or explicit)
+            if place and (not row["location"] or not is_country_location(place["location"])):
                 mapped += db.execute("""
                     UPDATE events SET location = :location, lat = :lat, lon = :lon
-                    WHERE id = :id AND (lat IS NULL OR lon IS NULL)
-                """, place | {"id": row["id"]}).rowcount
-            db.execute("INSERT OR IGNORE INTO news_location_checks VALUES (?)", (row["id"],))
+                    WHERE id = :id AND (lat IS NULL OR lon IS NULL OR location = :original)
+                """, place | {"id": row["id"], "original": row["location"]}).rowcount
+            db.execute("""
+                INSERT INTO news_location_checks(event_id,revision) VALUES (?,?)
+                ON CONFLICT(event_id) DO UPDATE SET revision=excluded.revision
+            """, (row["id"], LOCATION_REVISION))
         return mapped
 
 

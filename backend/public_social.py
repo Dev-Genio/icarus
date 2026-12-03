@@ -14,6 +14,7 @@ from xml.etree import ElementTree
 from .decisions import decision_config, decision_model
 from .public_links import post_link, reddit_thread_id
 from .reddit_backfill import TIMEOUT_SOURCE, comment_link, gather, review_and_save
+from .reddit_discovery import thread_searches
 from .social_backfill import discover_articles, verify_and_save
 from .sources import open_response, request
 from .store import database, initialize, now, source_state, stamp
@@ -104,13 +105,15 @@ def collect_event(path, model, event, links, clock, days, extra):
         searches = (("reddit", lambda: reddit_links(REDDIT + "/search/", {"q": query, "t": "week", "sort": "new"})),
                     ("reddit", lambda: indexed_links(query, "reddit")),
                     ("x", lambda: indexed_links(query, "x")))
-        for platform, search in searches:
+        for platform, search in (*thread_searches(event, cutoff, clock), *searches):
             try:
                 results = search()
             except (OSError, ValueError, ElementTree.ParseError):
                 stats[f"{platform}_search_failures"] += 1
                 continue
             stats[f"{platform}_search_links"] += len(results)
+            if platform.startswith("reddit_"):
+                stats["reddit_search_links"] += len(results)
             for url in results[:10]:
                 add(url, "Public search result")
 

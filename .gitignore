@@ -10,3 +10,7 @@ frontend/node_modules/
 frontend/dist/
 /handoff/
 /ops/macos/private.tar.gz.*
+
+# Generated Chrome bridge authentication
+bridge-config.js
+/ops/macos/chrome-bridge/token

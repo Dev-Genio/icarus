@@ -6,7 +6,7 @@ import re
 from datetime import timedelta
 from pathlib import Path
 
-from .decisions import decision_config, decision_model
+from .decisions import STANCE_VERSION, decision_config, decision_model
 from .store import database, initialize, now, reaction_window, source_state, stamp, story_id
 
 SOURCE = "Qwen reaction analysis"
@@ -30,15 +30,23 @@ def review_batch(path, model, event, candidates):
         for item in candidates:
             identity = item["platform"], item["source_id"]
             label = labels.get(identity)
-            if label and getattr(model, "detailed_reactions", False):
+            if getattr(model, "detailed_reactions", False):
+                if not label:
+                    db.execute("""
+                        UPDATE reactions SET analysis_method='excluded', context_reviewed=1
+                        WHERE platform=? AND source_id=? AND event_id=?
+                        AND json_extract(decision_context,'$.stance_version') IS NOT ?
+                    """, (*identity, event["id"], STANCE_VERSION))
+                    continue
                 db.execute("""
                     UPDATE reactions SET sentiment=?, person_category=?, emotion=?, emotion_method=?, author_name=?,
                         context_reviewed=1, decision_context=?,
                         analysis_method=CASE WHEN analysis_method='curated_sample' THEN analysis_method ELSE ? END
-                    WHERE platform=? AND source_id=? AND event_id=? AND decision_context IS NULL
+                    WHERE platform=? AND source_id=? AND event_id=?
+                    AND analysis_method!='excluded' AND json_extract(decision_context,'$.stance_version') IS NOT ?
                 """, (label["sentiment"], label["person_category"], label["emotion"], method, item.get("author_name"),
-                      json.dumps(label["decision_context"]), method, *identity, event["id"]))
-            elif item["context_reviewed"]:
+                      json.dumps(label["decision_context"]), method, *identity, event["id"], STANCE_VERSION))
+            elif label and item["context_reviewed"]:
                 db.execute("""
                     UPDATE reactions SET emotion=?, emotion_method=?
                     WHERE platform=? AND source_id=? AND event_id=? AND emotion IS NULL
@@ -63,13 +71,16 @@ def pending_batch(db, limit, event_id, detailed=False):
     if event_id:
         event_id = story_id(db, event_id)
     time_filter, params = reaction_window(168, stamp(now() - timedelta(days=7)))
-    fields = "r.decision_context IS NULL" if detailed else "(r.context_reviewed=0 OR r.emotion IS NULL)"
+    fields = ("json_extract(r.decision_context,'$.stance_version') IS NOT ?" if detailed
+              else "(r.context_reviewed=0 OR r.emotion IS NULL)")
+    if detailed:
+        params.append(STANCE_VERSION)
     missing = f"{time_filter} AND {fields} AND r.analysis_method NOT IN ('sample', 'excluded')"
     event = db.execute(f"""
         SELECT e.*, COALESCE(q.topic,e.category) AS reviewed_topic
         FROM reactions r JOIN events e ON e.id=r.event_id LEFT JOIN news_topics q ON q.event_id=e.id
         WHERE {missing} AND (? IS NULL OR e.id=? OR e.id IN (SELECT event_id FROM event_stories WHERE story_id=?))
-        ORDER BY r.posted_at DESC, e.id LIMIT 1
+        ORDER BY (r.decision_context IS NULL) DESC, r.posted_at DESC, e.id LIMIT 1
     """, [*params, event_id, event_id, event_id]).fetchone()
     if event is None:
         return None, []
@@ -77,7 +88,7 @@ def pending_batch(db, limit, event_id, detailed=False):
         SELECT platform, source_id, COALESCE(source_text,reaction) AS text, url, posted_at,
                discussion_context, context_reviewed, author_name, parent_text
         FROM reactions r WHERE {missing} AND event_id=?
-        ORDER BY posted_at DESC, source_id LIMIT ?
+        ORDER BY (decision_context IS NULL) DESC, posted_at DESC, source_id LIMIT ?
     """, [*params, event["id"], limit])]
     for post in candidates:
         if post["platform"] == "x" and not post["author_name"] and (match := X_HANDLE.match(post["url"] or "")):

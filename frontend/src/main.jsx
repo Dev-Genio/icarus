@@ -313,8 +313,11 @@ function EventDetail({ event, person, query, revision, simulation, missing, load
         </span><time dateTime={row.posted_at}>{row.analysis_method === 'curated_sample' ? postDate(row.posted_at) : time(row.posted_at)}</time></div>
         <p>{row.reaction}</p>
         {context && <p className="sentiment-context">
-          <strong>{t(context.stance_target === 'source_post' ? 'Stance on source post' : 'Stance on event')}</strong> · {t(capitalize(context.stance))}
-          <br/>{t(context.stance_target === 'source_post' ? 'Source post tone' : 'News coverage tone')} · {t(capitalize(context.post_sentiment))}
+          {context.stance_version === 2 && <><strong>{t('Stance on event')}</strong> · {t(capitalize(context.stance))}<br/></>}
+          {(context.source_post_stance || context.stance_target === 'source_post') && <>
+            <strong>{t('Stance on source post')}</strong> · {t(capitalize(context.source_post_stance || context.stance))}<br/>
+          </>}
+          {t(context.source_post_stance || context.stance_target === 'source_post' ? 'Source post tone' : 'News coverage tone')} · {t(capitalize(context.post_sentiment))}
         </p>}
         {speaker.length > 0 && <p className="sentiment-context">{speaker.join(' · ')}</p>}
         <footer>

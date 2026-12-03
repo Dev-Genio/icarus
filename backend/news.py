@@ -1,4 +1,5 @@
 import gzip
+import hashlib
 import html
 import io
 import json
@@ -226,20 +227,34 @@ def geotag(title, summary=""):
     if precise:
         return precise
     original = headline_location(title)
-    if original:
+    if original and not is_country_location(original["location"]):
         return original
     # Summaries can mention people and places unrelated to the event. Require a locative phrase.
-    description = summary.strip()[:450]
+    description = summary.strip()[:1600]
     if description:
-        return resolve_extended(description) or (
+        place = resolve_extended(description) or (
             headline_location(description) if any(LOCATIVE.search(description[:match.start()])
                                                   for match in PLACE_PATTERN.finditer(description)) else {})
-    return {}
+        if place and (not original or (
+                not is_country_location(place["location"])
+                and place["location"].rsplit(", ", 1)[-1] == original["location"])):
+            return place
+    return original
 
 
 COUNTRY_NAMES = {name.casefold(): name for name in COUNTRIES}
 COUNTRY_NAMES.update({alias.casefold(): name for alias, name in ALIASES.items() if name in COUNTRIES})
 COUNTRY_NAMES.update({label.casefold(): name for name, label in COUNTRY_LABELS.items() if name in COUNTRIES})
+LOCALITY_NAMES = {name.casefold(): name for name in (*GAZETTEER, *REGIONS, *CITIES)}
+
+
+def is_country_location(location):
+    return (location or "").strip().casefold() in COUNTRY_NAMES
+
+
+def location_mentioned(place, text):
+    name = (place or "").split(",", 1)[0].strip()
+    return bool(name and re.search(rf"(?<!\w){re.escape(name)}(?!\w)", text, re.I))
 
 
 def named_location(country, place):
@@ -247,7 +262,7 @@ def named_location(country, place):
     country = COUNTRY_NAMES.get((country or "").strip().casefold())
     if not country:
         return {}
-    name = (place or "").split(",")[0].strip()
+    name = LOCALITY_NAMES.get((place or "").split(",")[0].strip().casefold(), "")
     label = COUNTRY_LABELS.get(country, country)
     known = CITIES.get(name) or REGIONS.get(name)
     if known and COUNTRY_NAMES.get(known[0].casefold()) == country:
@@ -267,12 +282,36 @@ def reaction_query(title):
 
 
 def canonical_article(url):
-    link = urlsplit(url)
+    try:
+        link = urlsplit(url or "")
+    except ValueError:
+        return None
     if link.scheme not in {"https", "http"} or not link.hostname or link.username is not None:
         return None
-    query = urlencode([(key, value) for key, value in parse_qsl(link.query, keep_blank_values=True)
-                       if not key.lower().startswith("utm_") and key.lower() not in {"cmp", "ocid", "xtor"}])
+    tracking = {"cmp", "ocid", "xtor", "at_medium", "at_campaign", "at_campaign_type", "at_link_id",
+                "at_link_type", "at_link_origin", "at_link_title", "at_ptr_name", "at_format",
+                "at_bbc_team", "at_objective", "fbclid", "gclid", "msclkid", "igshid", "mc_cid", "mc_eid"}
+    query = [(key, value) for key, value in parse_qsl(link.query, keep_blank_values=True)
+             if not key.lower().startswith("utm_") and key.lower() not in tracking]
+    query = urlencode(sorted(query, key=lambda pair: pair[0]))
     return urlunsplit((link.scheme, link.netloc, link.path, query, ""))
+
+
+def article_key(url):
+    canonical = canonical_article(url)
+    if not canonical:
+        return None
+    parts = urlsplit(canonical)
+    host = parts.hostname.removeprefix("www.")
+    if host == "bbc.com":
+        host = "bbc.co.uk"
+    return host, parts.path.rstrip("/"), parts.query
+
+
+def news_event_id(identity):
+    host, path, query = identity
+    key = host + path + (f"?{query}" if query else "")
+    return "news-" + hashlib.sha256(key.encode()).hexdigest()[:16]
 
 
 def feed_fields(element):
@@ -380,7 +419,7 @@ def publisher_feeds(path):
     with database(path) as db:
         validators = {row["url"]: (row["etag"], row["modified"]) for row in db.execute("SELECT * FROM feed_validators")}
     with ThreadPoolExecutor(max_workers=len(FEEDS) + 1) as pool:
-        futures = [pool.submit(read_feed, feed, validators.get(feed[2])) for feed in FEEDS]
+        futures = [pool.submit(read_feed, feed, validators.get(feed[2]), limit=30) for feed in FEEDS]
         usgs = pool.submit(earthquakes)
         for feed, future in zip(FEEDS, futures):
             yield (*feed, future)

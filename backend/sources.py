@@ -124,7 +124,7 @@ def reddit_posts(query):
             if body and body not in {"[removed]", "[deleted]"}:
                 yield dict(source_id=entry["id"], text=body, url="https://www.reddit.com" + entry["permalink"],
                            posted_at=published(entry.get("created_utc")), platform="reddit",
-                           discussion_context=clean(parent)[:600])
+                           discussion_context=clean(parent)[:600], author_name=entry.get("author"), parent_text=clean(parent)[:600])
             replies = entry.get("replies")
             if isinstance(replies, dict):
                 yield from comments(replies["data"]["children"], body or parent)
@@ -138,13 +138,19 @@ def reddit_posts(query):
 
 def x_posts(query, since=None):
     headers = {"Authorization": "Bearer " + os.environ["X_BEARER_TOKEN"]}
-    params = {"query": f"({query}) -is:retweet", "max_results": 25, "tweet.fields": "created_at"}
+    params = {"query": f"({query}) -is:retweet", "max_results": 25, "tweet.fields": "created_at",
+              "expansions": "author_id", "user.fields": "username,name,verified_type"}
     if since:
         params["since_id"] = since
     result = request("https://api.x.com/2/tweets/search/recent", params, headers)
+    authors = {author["id"]: author for author in result.get("includes", {}).get("users", [])}
     for item in result.get("data", []):
-        yield dict(source_id=item["id"], text=item["text"], url=f"https://x.com/i/web/status/{item['id']}",
-                   posted_at=published(item.get("created_at")), platform="x")
+        author = authors.get(item.get("author_id"), {})
+        username = author.get("username")
+        account = username or "i/web"
+        yield dict(source_id=item["id"], text=item["text"], url=f"https://x.com/{account}/status/{item['id']}",
+                   posted_at=published(item.get("created_at")), platform="x",
+                   author_name=author.get("name") or username, author_verified_type=author.get("verified_type"))
 
 
 def capture(stream, directory, seconds):
