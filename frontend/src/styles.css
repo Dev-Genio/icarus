@@ -1206,7 +1206,7 @@ body:has(.source-dialog[open]) { overflow: hidden; }
 .scroll-rail { display: grid; grid-template-columns: minmax(0, 1fr); min-width: 0; }
 .scroll-rail.has-scroll { grid-template-columns: 31px minmax(0, 1fr) 31px; }
 .scroll-viewport { min-width: 0; overscroll-behavior-inline: contain; }
-.scroll-viewport.discovery-modes { flex-wrap: nowrap; overflow-x: auto; }
+.scroll-viewport.discovery-modes { flex-wrap: nowrap; overflow-x: auto; margin-inline: 0; }
 .scroll-viewport.discovery-modes button { flex: none; white-space: nowrap; }
 .scroll-arrow {
   display: grid; place-items: center; min-width: 0; min-height: 34px;
