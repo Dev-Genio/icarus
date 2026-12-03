@@ -355,6 +355,7 @@ def snapshot(db, mode, hours, platform, person, selected_id=None, search="", reg
             event["reports"].append({key: event[key] for key in ("url", "title", "publisher")}
                                     | {"reported_at": event["occurred_at"]})
         events[row["id"]] = event
+    extra_trend_reports = {}
     for report in db.execute("""
         WITH reports AS (
             SELECT COALESCE(s.story_id,r.event_id) AS story_id,r.title,r.url,r.publisher,r.reported_at
@@ -370,6 +371,8 @@ def snapshot(db, mode, hours, platform, person, selected_id=None, search="", reg
             event["latest_report_at"] = max(event["latest_report_at"], report["reported_at"])
             if len(event["reports"]) < 12:
                 event["reports"].append({key: report[key] for key in ("url", "title", "publisher", "reported_at")})
+            elif trend:
+                extra_trend_reports.setdefault(event["id"], []).append((report["url"], report["title"]))
     tag_query = """
         SELECT DISTINCT COALESCE(s.story_id,t.event_id) AS story_id,t.tag
         FROM event_story_tags t LEFT JOIN event_stories s ON s.event_id=t.event_id
@@ -442,7 +445,7 @@ def snapshot(db, mode, hours, platform, person, selected_id=None, search="", reg
     regional = []
     if trend:
         regional = keyword_context(db, events, clock, stamp, region, trend, topic, hours=trend_hours or hours,
-                                  selected_region=trend_region)
+                                  selected_region=trend_region, extra_reports=extra_trend_reports)
     visible = sorted(
         (event for event in events.values() if not reacted_only or event["total"] or event["id"] == selected_id),
         key=lambda event: (event["latest_report_at"], event["id"]), reverse=True,
@@ -466,15 +469,14 @@ def trend_reaction_summary(db, story_ids, hours, platform=None, person=None, *, 
     result = {"total": 0, "pending": 0, "counts": {}, "emotions": {}}
     if not story_ids:
         return result
-    window, params = reaction_window(hours, stamp(now() - timedelta(hours=hours)))
+    window, time_params = reaction_window(hours, stamp(now() - timedelta(hours=hours)))
     postgres = getattr(db, "postgres", False)
-    grouped = "COALESCE(s.story_id,r.event_id)"
     if postgres:
-        scope = f"{grouped}=ANY(?)"
-        params.append(list(story_ids))
+        scope = "id=ANY(?)"
+        params = [list(story_ids), *time_params]
     else:
-        scope = f"{grouped} IN (" + ",".join("?" for _ in story_ids) + ")"
-        params.extend(story_ids)
+        scope = "id IN (" + ",".join("?" for _ in story_ids) + ")"
+        params = [*story_ids, *time_params]
     filters = []
     for field, value in (("platform", platform), ("person_category", person)):
         if value:
@@ -484,13 +486,19 @@ def trend_reaction_summary(db, story_ids, hours, platform=None, person=None, *, 
                 else "r.context_reviewed=1 OR r.analysis_method IN ('sample','curated_sample')")
     emotion = "r.emotion" if postgres else EMOTION_LABEL
     for row in db.execute(f"""
-        WITH distinct_reactions AS (
+        WITH selected_stories AS (
+            SELECT id FROM events WHERE {scope}
+        ), members AS (
+            SELECT id AS event_id FROM selected_stories
+            UNION
+            SELECT s.event_id FROM selected_stories chosen JOIN event_stories s ON s.story_id=chosen.id
+        ), distinct_reactions AS (
             SELECT r.*, row_number() OVER (
                 PARTITION BY r.platform,r.source_id
                 ORDER BY r.decision_context IS NOT NULL DESC,r.context_reviewed DESC,r.posted_at DESC,r.event_id
             ) AS reaction_rank
-            FROM reactions r LEFT JOIN event_stories s ON s.event_id=r.event_id
-            WHERE {window} AND {scope} AND r.analysis_method!='excluded' {" ".join(filters)}
+            FROM members m JOIN reactions r ON r.event_id=m.event_id
+            WHERE {window} AND r.analysis_method!='excluded' {" ".join(filters)}
         )
         SELECT r.sentiment,{emotion} AS emotion,CASE WHEN {reviewed} THEN 1 ELSE 0 END AS reviewed,
                count(*) AS n

@@ -20,6 +20,10 @@ def story_region(location):
     return ""
 
 
+def reaction_identity(row):
+    return row["platform"], row["source_id"]
+
+
 def hashtag_topics(db, hours, query="", selected="", region="", topic="", *, auto_select=True, require_detailed=False):
     postgres = getattr(db, "postgres", False)
     source = "to_jsonb(r)->>'hashtags'" if postgres else "r.source_text"
@@ -54,18 +58,24 @@ def hashtag_topics(db, hours, query="", selected="", region="", topic="", *, aut
             if query and query not in identifier:
                 continue
             labels.setdefault(identifier, label)
-            groups[identifier].setdefault((row["platform"], row["source_id"]), row)
+            groups[identifier].setdefault((*reaction_identity(row), row["story_id"]), row)
     regions = {row["region"] for matches in groups.values() for row in matches.values() if row["region"]}
     scoped = {tag: [row for row in matches.values() if not region or row["region"] == region]
               for tag, matches in groups.items()}
-    ranked = sorted((tag for tag, values in scoped.items() if values), key=lambda tag: (-len(scoped[tag]), tag))
+    unique_counts = {tag: len({reaction_identity(row) for row in values}) for tag, values in scoped.items() if values}
+    ranked = sorted(unique_counts, key=lambda tag: (-unique_counts[tag], tag))
     if selected not in ranked:
         selected = ranked[0] if auto_select and ranked else ""
-    matches = scoped.get(selected, [])
+    story_matches = scoped.get(selected, [])
+    distinct = {}
+    for row in story_matches:
+        distinct.setdefault(reaction_identity(row), row)
+    matches = list(distinct.values())
 
     def summary(tag):
-        related = Counter(row["region"] for row in scoped[tag] if row["region"])
-        return {"id": tag, "label": labels[tag], "count": len(scoped[tag]), "regions": related.most_common(4)}
+        by_region = {(row["region"], reaction_identity(row)) for row in scoped[tag] if row["region"]}
+        related = Counter(name for name, _ in by_region)
+        return {"id": tag, "label": labels[tag], "count": unique_counts[tag], "regions": related.most_common(4)}
 
     markers = []
     for tag in dict.fromkeys([*ranked[:24], *([selected] if selected else [])]):
@@ -76,7 +86,7 @@ def hashtag_topics(db, hours, query="", selected="", region="", topic="", *, aut
         for name, group in sorted(located.items(), key=lambda item: -len(item[1]))[:3]:
             marker = group[0]
             markers.append(dict(tag=tag, title="#" + labels[tag], region=name,
-                                lat=marker["lat"], lon=marker["lon"], count=len(group)))
+                                lat=marker["lat"], lon=marker["lon"], count=len({reaction_identity(row) for row in group})))
 
     def counts(rows):
         reviewed = [row for row in rows if row["context_reviewed"] or
@@ -91,7 +101,7 @@ def hashtag_topics(db, hours, query="", selected="", region="", topic="", *, aut
         return {field: row[field] for field in ("platform", "story_id", "title", "posted_at", "reaction", "url", "emotion", "region")}
 
     grouped_stories = defaultdict(list)
-    for row in matches:
+    for row in story_matches:
         grouped_stories[row["story_id"]].append(row)
     linked = []
     for story_id, group in sorted(grouped_stories.items(), key=lambda item: -len(item[1]))[:120]:

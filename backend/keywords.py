@@ -83,6 +83,7 @@ def initialize_keywords(db):
             PRIMARY KEY (region, keyword, started_at, url),
             FOREIGN KEY (region, keyword, started_at) REFERENCES regional_trends ON DELETE CASCADE
         );
+        CREATE INDEX IF NOT EXISTS trend_articles_url_idx ON trend_articles(url);
         CREATE TABLE IF NOT EXISTS trend_article_dates (
             url TEXT PRIMARY KEY
         );
@@ -106,7 +107,7 @@ def topic_trend_keys(db, region, topic, since, until):
             if topic in event_topics(row["title"], row["summary"], row["category"])}
 
 
-def keyword_context(db, events, clock, stamp, region, selected_keyword, topic="", *, hours=24, selected_region=None):
+def keyword_context(db, events, clock, stamp, region, selected_keyword, topic="", *, hours=24, selected_region=None, extra_reports=None):
     since = stamp(clock - timedelta(hours=hours))
     until = stamp(clock)
     trends = {}
@@ -140,6 +141,19 @@ def keyword_context(db, events, clock, stamp, region, selected_keyword, topic=""
         identity = (row["region"], row["keyword"], row["started_at"])
         if identity in trends:
             related[row["url"]].append(identity)
+    selected_pair = (selected_region or region, selected_keyword)
+    selected_urls = set()
+    latest_selected = None
+    if selected_keyword:
+        for row in db.execute("""
+            SELECT a.url,a.started_at FROM trend_articles a
+            WHERE a.region=? AND a.keyword=? AND a.started_at BETWEEN ? AND ?
+        """, (*selected_pair, since, until)):
+            selected_urls.add(row["url"])
+        latest_selected = max((item for identity, item in trends.items() if identity[:2] == selected_pair),
+                              key=lambda item: item["started_at"], default=None)
+    selected_phrase = f" {selected_keyword} "
+    extra_reports = extra_reports or {}
     dates = (db.execute("SELECT url FROM trend_article_dates WHERE url=ANY(?)", (urls,)) if postgres
              else db.execute("SELECT url FROM trend_article_dates"))
     first_seen = {row["url"] for row in dates}
@@ -159,7 +173,12 @@ def keyword_context(db, events, clock, stamp, region, selected_keyword, topic=""
                 if match_id not in matches or matches[match_id]["started_at"] < trend["started_at"]:
                     matches[match_id] = trend
             report_matches.append((report, ids))
-        if selected_keyword and (selected_region or region, selected_keyword) not in matches:
+        if latest_selected and selected_pair not in matches and any(
+            url in selected_urls or selected_phrase in f" {key(title)} "
+            for url, title in extra_reports.get(event["id"], ())
+        ):
+            matches[selected_pair] = latest_selected
+        if selected_keyword and selected_pair not in matches:
             del events[event["id"]]
             continue
         for report, ids in report_matches:

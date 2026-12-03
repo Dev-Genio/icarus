@@ -474,7 +474,8 @@ def handler_for(path, mode, allow_simulation=False, neon_url=None):
                         data["trend_location"] = trend_locations[region]
                     if trend and not simulate:
                         data["trend_reactions"] = trend_reaction_summary(
-                            db, [event["id"] for event in data["events"]], int(hours), platform, person,
+                            db, [event["id"] for event in data["events"] if not topic or topic in event["topics"]],
+                            int(hours), platform, person,
                             require_detailed=require_detailed)
                     publication = db.as_of if getattr(db, "postgres", False) else None
                     if publication:

@@ -684,7 +684,7 @@ function PublicHashtags({data, loading, error, hours, region, onRegion, onTag, e
     {data && !data.tags.length && <p className="small-empty">{t('No hashtags match this search and time range.')}</p>}
     {data?.tags.length > 0 && <HorizontalScroll as="nav" className="discovery-choices" label={t('Hash Tags')}>
       {data.tags.map(item => <button type="button" key={item.id} aria-pressed={item.id === data.selected?.id}
-        onClick={() => onTag(item.id === data.selected?.id ? '' : item.id)}><strong>#{item.label}</strong><small>{number.format(item.count)} {t('reactions')}</small></button>)}
+        onClick={() => onTag(item.id === data.selected?.id ? '' : item.id)}><strong>#{item.label}</strong><small>{number.format(item.count)} {t('hashtag matches')}</small></button>)}
     </HorizontalScroll>}
     {data?.selected && <div className="hashtag-mode-grid">
       <section aria-label={t('Emotion breakdown')}>
@@ -831,7 +831,9 @@ function App({ openCookies, rememberLanguage, cookieNoticeOpen }) {
     const timer = setTimeout(() => setSearch(searchInput.trim()), 250);
     return () => clearTimeout(timer);
   }, [searchInput]);
-  const total = events.reduce((count, event) => count + event.total, 0);
+  const scopedTotal = isHashtagMode ? hashtagFeed.data?.linked_story_reactions?.total : trend ? snapshot?.trend_reactions?.total : null;
+  const total = (isHashtagMode && selectedHashtag) || trend ? scopedTotal :
+    events.reduce((count, event) => count + event.total, 0);
   const demo = data?.mode === 'demo';
   const simulation = data?.reaction_mode === SIMULATED;
   const platformOptions = demo ? Object.entries(PLATFORM).filter(([key]) => key === 'reddit' || key === 'x') : Object.entries(PLATFORM);
@@ -961,7 +963,7 @@ function App({ openCookies, rememberLanguage, cookieNoticeOpen }) {
         </div>
         <div className="metrics">
           <div className="metric"><Icon name="papyrus" size={18}/><div><strong>{data ? number.format(events.filter(event => event.total > 0).length) : '—'}</strong><span>{t('Stories with reactions')}</span></div></div>
-          <div className="metric"><Icon name="amphitheatre" size={18}/><div><strong>{data ? number.format(total) : '—'}</strong><span>{t(simulation ? 'Simulated reactions' : demo ? 'Sample reactions' : 'Public reactions')}</span></div></div>
+          <div className="metric"><Icon name="amphitheatre" size={18}/><div><strong>{data && total != null ? number.format(total) : '—'}</strong><span>{t(simulation ? 'Simulated reactions' : demo ? 'Sample reactions' : 'Public reactions')}</span></div></div>
           <div className="metric visitor-metric">
             <Icon name="busts" size={18}/>
             <div>
