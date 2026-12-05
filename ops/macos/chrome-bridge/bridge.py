@@ -22,6 +22,7 @@ from backend.decisions import decision_config, decision_model
 from backend.public_links import post_link, reddit_thread_id
 from backend.public_reactions import candidate
 from backend.reddit_backfill import comment_link
+from backend.reddit_relevance import relevant_browser_posts
 from backend.store import database, save_reaction, stamp
 from dashboard import console_status
 from tag_explorer import explore
@@ -173,7 +174,7 @@ def import_batch(event_id, rows):
         if not model_url:
             raise ValueError("Local Qwen is required.")
         model = decision_model(DB, None, model_url)
-        samples = list(posts.values())
+        samples = relevant_browser_posts(dict(event), posts.values(), model)
         for start in range(0, len(samples), 12):
             sample = samples[start:start + 12]
             # X and Reddit IDs occupy separate namespaces in the database.
