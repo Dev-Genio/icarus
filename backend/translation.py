@@ -1,5 +1,6 @@
 import logging
 import os
+import re
 from datetime import timedelta
 from pathlib import Path
 
@@ -39,6 +40,24 @@ class OpusModel:
         return [self.target.decode(result.hypotheses[0]).strip() for result in results]
 
 
+ENGLISH_FUNCTION_WORDS = set("a an and after as at before by for from has have in is of on over the to under was were will with".split())
+ENGLISH_HEADLINE_VERBS = set(
+    "asks approves announces bans blocks confirms demands denies faces finds launches orders passes plans "
+    "rejects reports says seeks signs stops urges warns wins".split()
+)
+
+
+def already_english(title):
+    # A transliterated work or person's name can dominate language detection.
+    # Check the headline clause independently and retain the complete original.
+    clause = title.rsplit(":", 1)[-1].strip()
+    if not clause.isascii():
+        return False
+    words = re.findall(r"[a-z]+", clause.casefold())
+    return (len(words) >= 5 and any(word in ENGLISH_HEADLINE_VERBS for word in words)
+            and sum(word in ENGLISH_FUNCTION_WORDS for word in words) >= 2)
+
+
 class LocalTranslator:
     def __init__(self, directory):
         from langid import classify
@@ -54,7 +73,7 @@ class LocalTranslator:
         source_code, target_tag = LANGUAGES[language]
         for title in titles:
             if title not in self.source_languages:
-                self.source_languages[title] = self.classify(title)[0]
+                self.source_languages[title] = "en" if already_english(title) else self.classify(title)[0]
         pending = [title for title in titles if self.source_languages[title] != source_code]
         english_needed = [title for title in pending if title not in self.english
                           and self.source_languages[title] != "en"]
@@ -128,7 +147,8 @@ def cached_translations(db, language, titles):
         """).fetchone()
         if not access["readable"]:
             return {}
-    translations = {}
+    translations = {title: title for title in titles if language == "en" and already_english(title)}
+    titles = tuple(title for title in titles if title not in translations)
     for start in range(0, len(titles), 200):
         batch = titles[start:start + 200]
         slots = ",".join("?" for _ in batch)
