@@ -174,7 +174,19 @@ def publish(path, url):
     with connect(url) as db:
         if not db.execute("SELECT pg_try_advisory_xact_lock(9417102026) AS acquired").fetchone()["acquired"]:
             return None
-        initialize_publication(db)
+        schema = db.execute("""
+            SELECT to_regclass('icarus.publication') IS NOT NULL AND EXISTS (
+                SELECT 1 FROM pg_attribute
+                WHERE attrelid=to_regclass('icarus.reactions')
+                    AND attname='hashtags' AND NOT attisdropped
+            ) AS ready
+        """).fetchone()
+        if not schema["ready"]:
+            initialize_publication(db)
+            db.commit()
+            db.execute("SET LOCAL search_path TO icarus, pg_catalog; SET LOCAL statement_timeout TO '60s';")
+            if not db.execute("SELECT pg_try_advisory_xact_lock(9417102026) AS acquired").fetchone()["acquired"]:
+                return None
         with database(path) as local:
             local.execute("BEGIN")
             if not local.execute("SELECT 1 FROM events LIMIT 1").fetchone():
