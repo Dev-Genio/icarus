@@ -8,6 +8,25 @@ const MAX_PENDING = 8;
 const BACKOFF_MINUTES = [5, 15, 45];
 const PLATFORMS = {"www.reddit.com": "reddit", "x.com": "x"};
 let active;
+let redditLimit;
+
+chrome.webRequest.onHeadersReceived.addListener(details => {
+  if (details.statusCode !== 429 || details.tabId < 0) return;
+  const now = Date.now();
+  const header = details.responseHeaders?.find(item => item.name.toLowerCase() === "retry-after")?.value;
+  const retryAt = /^\d+$/.test(header || "") ? now + Number(header) * 1000 : Date.parse(header);
+  redditLimit = {at: now, retryAt: Math.max(redditLimit?.retryAt || 0, retryAt || 0)};
+  chrome.storage.local.set({redditLimit}).catch(console.error);
+}, {urls: ["https://www.reddit.com/*"], types: ["main_frame", "xmlhttprequest"]}, ["responseHeaders"]);
+
+function syncRedditBackoff(state) {
+  const limit = redditLimit;
+  if (!limit || limit.at <= (state.redditLimitHandled || 0)) return false;
+  if (!(state.nextScan.reddit > limit.at)) applyBackoff(state, "reddit", limit.at);
+  state.nextScan.reddit = Math.max(state.nextScan.reddit || 0, limit.retryAt);
+  state.redditLimitHandled = limit.at;
+  return state.nextScan.reddit > Date.now();
+}
 
 function readPage() {
   const notice = [
@@ -174,7 +193,10 @@ async function scanService() {
   const counts = {pages_opened: 0, pages_read: 0, pages_blocked: 0, reaction_candidates: 0, hashtags: 0};
   try {
     const saved = await chrome.storage.local.get(
-      ["nextScan", "blockLevel", "cursor", "threadQueue", "outbox", "trends", "trendScan", "nextPlatform"]);
+      ["nextScan", "blockLevel", "cursor", "threadQueue", "outbox", "trends", "trendScan", "nextPlatform",
+        "redditLimit", "redditLimitHandled"]);
+    if (saved.redditLimit?.at > (redditLimit?.at || 0)) redditLimit = saved.redditLimit;
+    delete saved.redditLimit;
     const state = Object.assign({
       nextScan: {}, blockLevel: {}, cursor: {}, threadQueue: [], outbox: [],
       trends: [], trendScan: 0, nextPlatform: "reddit",
@@ -198,6 +220,7 @@ async function scanService() {
     const stopAt = Date.now() + 110_000;
     while (Date.now() < stopAt) {
       captured += await flushCaptures(state.outbox);
+      if (syncRedditBackoff(state)) await chrome.storage.local.set(state);
       const batch = chooseBatch(jobs, state, visited, Date.now());
       if (!batch.length) break;
       await chrome.storage.local.set(state);
@@ -211,6 +234,9 @@ async function scanService() {
         }
       }));
       const blocked = new Map();
+      if (syncRedditBackoff(state)) {
+        blocked.set("reddit", Math.ceil((state.nextScan.reddit - Date.now()) / MINUTE));
+      }
       for (const {job, rows} of outcomes) {
         if (rows.some(row => row.blocked) && !blocked.has(job.platform)) {
           blocked.set(job.platform, applyBackoff(state, job.platform, Date.now()));
