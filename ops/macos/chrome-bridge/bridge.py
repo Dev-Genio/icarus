@@ -226,28 +226,30 @@ def review_capture(event_id, rows):
     samples = relevant_browser_posts(dict(event), posts.values(), model, thread_review_cache, verified_threads)
     record("chrome_thread_filter", eligible=len(posts), passed=len(samples))
     samples.sort(key=lambda row: row["posted_at"], reverse=True)
-    for start in range(0, len(samples), 4):
-        sample = samples[start:start + 4]
-        # X and Reddit IDs occupy separate namespaces in the database.
-        by_id = {str(index): row for index, row in enumerate(sample)}
-        labels = model.reactions(dict(event), [row | {"source_id": key} for key, row in by_id.items()])
-        with database(DB) as db:
-            before = db.total_changes
-            for label in labels:
-                row = by_id[label["source_id"]]
-                save_reaction(db, dict(
-                    platform=row["platform"], source_id=row["source_id"], event_id=event_id,
-                    url=row["url"], posted_at=row["posted_at"], reaction=row["text"],
-                    source_text=row["text"], author_name=row.get("author_name"),
-                    discussion_context=row.get("discussion_context"), context_reviewed=1,
-                    person_category=label["person_category"], sentiment=label["sentiment"],
-                    emotion=label["emotion"], analysis_method=model.method,
-                    decision_context=label.get("decision_context")))
-            saved = db.total_changes - before
-            db.executemany("INSERT OR IGNORE INTO public_social_reviews VALUES (?, ?, ?)",
-                           ((event_id, row["platform"], row["source_id"]) for row in sample))
-        record("chrome_review", reviewed=len(sample), accepted=len(labels), saved=saved)
-        logging.info("Reviewed %s Chrome reactions for %s; accepted %s", len(sample), event_id, len(labels))
+    sample = samples[:4]
+    if not sample:
+        return False
+    # X and Reddit IDs occupy separate namespaces in the database.
+    by_id = {str(index): row for index, row in enumerate(sample)}
+    labels = model.reactions(dict(event), [row | {"source_id": key} for key, row in by_id.items()])
+    with database(DB) as db:
+        before = db.total_changes
+        for label in labels:
+            row = by_id[label["source_id"]]
+            save_reaction(db, dict(
+                platform=row["platform"], source_id=row["source_id"], event_id=event_id,
+                url=row["url"], posted_at=row["posted_at"], reaction=row["text"],
+                source_text=row["text"], author_name=row.get("author_name"),
+                discussion_context=row.get("discussion_context"), context_reviewed=1,
+                person_category=label["person_category"], sentiment=label["sentiment"],
+                emotion=label["emotion"], analysis_method=model.method,
+                decision_context=label.get("decision_context")))
+        saved = db.total_changes - before
+        db.executemany("INSERT OR IGNORE INTO public_social_reviews VALUES (?, ?, ?)",
+                       ((event_id, row["platform"], row["source_id"]) for row in sample))
+    record("chrome_review", reviewed=len(sample), accepted=len(labels), saved=saved)
+    logging.info("Reviewed %s Chrome reactions for %s; accepted %s", len(sample), event_id, len(labels))
+    return len(samples) > len(sample)
 
 
 def enqueue_capture(event_id, rows):
@@ -282,7 +284,7 @@ def process_captures():
             continue
         identity = (row["event_id"], row["digest"])
         try:
-            review_capture(row["event_id"], json.loads(row["payload"]))
+            more = review_capture(row["event_id"], json.loads(row["payload"]))
         except Exception:
             logging.exception("Chrome capture import failed for %s; it will be retried", row["event_id"])
             retry = stamp(datetime.now(UTC) + timedelta(minutes=5))
@@ -290,7 +292,13 @@ def process_captures():
                 db.execute("UPDATE captures SET retry_at=? WHERE event_id=? AND digest=?", (retry, *identity))
         else:
             with database(CAPTURE_QUEUE) as db:
-                db.execute("DELETE FROM captures WHERE event_id=? AND digest=?", identity)
+                if more:
+                    # Reviewed IDs are committed before rotation, so resuming after
+                    # a restart skips completed work while keeping the original batch.
+                    db.execute("UPDATE captures SET queued_at=? WHERE event_id=? AND digest=?",
+                               (stamp(datetime.now(UTC)), *identity))
+                else:
+                    db.execute("DELETE FROM captures WHERE event_id=? AND digest=?", identity)
 
 
 class Bridge(BaseHTTPRequestHandler):
