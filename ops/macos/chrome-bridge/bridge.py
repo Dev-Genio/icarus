@@ -78,6 +78,36 @@ def backfill_active(clock):
         return False
 
 
+def active_discussions(db, clock):
+    """Revisit verified discussions with new comments or a recent headline."""
+    rows = db.execute("""
+        WITH recent_reactions AS (
+            SELECT event_id, platform, max(posted_at) AS last_reaction
+            FROM reactions WHERE posted_at>=? AND analysis_method!='excluded'
+            GROUP BY event_id, platform
+        ), candidates AS (
+            SELECT d.event_id,d.url,d.platform,
+                   row_number() OVER (PARTITION BY d.platform,d.event_id
+                                      ORDER BY d.source_id DESC) AS event_rank,
+                   coalesce(r.last_reaction,e.occurred_at) AS activity
+            FROM event_discussion_links d JOIN events e ON e.id=d.event_id
+            LEFT JOIN recent_reactions r ON r.event_id=d.event_id AND r.platform=d.platform
+            WHERE d.platform IN ('reddit','x') AND (r.event_id IS NOT NULL OR e.occurred_at>=?)
+        ), ranked AS (
+            SELECT event_id,url,platform,
+                   row_number() OVER (PARTITION BY platform ORDER BY activity DESC,event_id) AS rank
+            FROM candidates WHERE event_rank=1
+        )
+        SELECT event_id,url FROM ranked WHERE rank<=6 ORDER BY rank,platform
+    """, (stamp(clock - timedelta(hours=24)), stamp(clock - timedelta(hours=12))))
+    jobs = []
+    for row in rows:
+        link = post_link(row["url"])
+        if link:
+            jobs.append({"event": row["event_id"], "url": link[2]})
+    return jobs
+
+
 def targets(hashtags=()):
     clock = datetime.now(UTC)
     backfilling = backfill_active(clock)
@@ -97,7 +127,7 @@ def targets(hashtags=()):
         coverage = uncovered_browser_targets(db, clock, limit=48 if backfilling else 12)
         coverage_ids = {row["id"] for row in coverage}
         events = coverage if backfilling else coverage + [row for row in events if row["id"] not in coverage_ids]
-        jobs = []
+        jobs = [] if backfilling else active_discussions(db, clock)
         signal_ids = list(dict.fromkeys([*older_tags, *keywords]))
         if signal_ids:
             slots = ",".join("?" for _ in signal_ids)
@@ -140,7 +170,7 @@ def targets(hashtags=()):
             if terms:
                 urls.extend(search_urls(terms))
             jobs.extend({"event": event_id, "url": url} for url in dict.fromkeys(urls))
-    return jobs
+    return list({(job["event"], job["url"]): job for job in jobs}.values())
 
 
 def review_capture(event_id, rows):
@@ -181,6 +211,7 @@ def review_capture(event_id, rows):
                         author_name=item.get("author"))
         if row:
             posts[platform, identity] = row
+    record("chrome_capture_filter", received=min(len(rows), 80), eligible=len(posts))
     if not posts:
         return
     _, model_url = decision_config()
@@ -192,6 +223,7 @@ def review_capture(event_id, rows):
         thread_review_cache.clear()
         thread_review_window = window
     samples = relevant_browser_posts(dict(event), posts.values(), model, thread_review_cache, verified_threads)
+    record("chrome_thread_filter", eligible=len(posts), passed=len(samples))
     samples.sort(key=lambda row: row["posted_at"], reverse=True)
     for start in range(0, len(samples), 4):
         sample = samples[start:start + 4]
