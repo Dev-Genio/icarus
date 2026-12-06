@@ -15,6 +15,7 @@ from urllib.parse import parse_qs, urlencode, urlsplit
 
 APP = Path(os.environ.get("ICARUS_APP_DIR", "/Library/Application Support/Icarus"))
 DB = APP / "data/live.sqlite3"
+BACKFILL_UNTIL = APP / "data/chrome-backfill-until"
 sys.path.insert(0, str(APP))
 
 from backend.local_metrics import record
@@ -89,8 +90,16 @@ def search_urls(terms):
     ]
 
 
+def backfill_active(clock):
+    try:
+        return clock.timestamp() < int(BACKFILL_UNTIL.read_text().strip())
+    except (FileNotFoundError, ValueError):
+        return False
+
+
 def targets(hashtags=()):
     clock = datetime.now(UTC)
+    backfilling = backfill_active(clock)
     with database(DB) as db:
         keywords = trend_keywords(db, clock)
         events = db.execute("""
@@ -103,12 +112,12 @@ def targets(hashtags=()):
             SELECT id, title FROM recent
             ORDER BY category_rank > 2, occurred_at DESC, id LIMIT 12
         """, (stamp(clock - timedelta(days=2)), stamp(clock))).fetchall()
-        coverage = uncovered_browser_targets(db, clock)
+        coverage = uncovered_browser_targets(db, clock, limit=48 if backfilling else 12)
         coverage_ids = {row["id"] for row in coverage}
-        events = coverage + [row for row in events if row["id"] not in coverage_ids]
+        events = coverage if backfilling else coverage + [row for row in events if row["id"] not in coverage_ids]
         jobs = []
         covered = {event["id"] for event in events}
-        extra_ids = [event_id for event_id in keywords if event_id not in covered][:8]
+        extra_ids = [] if backfilling else [event_id for event_id in keywords if event_id not in covered][:8]
         if extra_ids:
             marks = ",".join("?" for _ in extra_ids)
             events += db.execute(f"SELECT id,title FROM events WHERE id IN ({marks}) ORDER BY occurred_at DESC,id",
