@@ -28,6 +28,7 @@
     { "source": "/stats/login", "destination": "/api/index?__icarus_route=/stats/login" },
     { "source": "/stats/logout", "destination": "/api/index?__icarus_route=/stats/logout" },
     { "source": "/api/dashboard", "destination": "/api/index?__icarus_route=/api/dashboard" },
+    { "source": "/api/renewed-discussion", "destination": "/api/index?__icarus_route=/api/renewed-discussion" },
     { "source": "/api/hashtags", "destination": "/api/index?__icarus_route=/api/hashtags" },
     { "source": "/api/stories", "destination": "/api/index?__icarus_route=/api/stories" },
     { "source": "/api/title-translations", "destination": "/api/index?__icarus_route=/api/title-translations" },

@@ -35,6 +35,7 @@ from .topics import TOPICS
 from .translation import LANGUAGES, add_display_titles, translate_titles
 from .simulation import PLATFORM as SIMULATED_PLATFORM, simulate_snapshot, simulated_reactions
 from .store import Person, database, event_reactions, initialize, now, snapshot, stamp, story_id, trend_reaction_summary
+from .resurfacing import renewed_stories
 from .story_list import PAGE_SIZES, story_page
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -45,7 +46,7 @@ TREND_PLACES = {
     "HK": {"location": "Hong Kong", "lat": 22.3193, "lon": 114.1694},
     "SG": {"location": "Singapore", "lat": 1.3521, "lon": 103.8198},
 }
-PUBLIC_API_PATHS = {"/api/dashboard", "/api/stories", "/api/title-translations", "/api/hashtags"}
+PUBLIC_API_PATHS = {"/api/dashboard", "/api/stories", "/api/title-translations", "/api/hashtags", "/api/renewed-discussion"}
 PUBLIC_DOCUMENT_PATHS = {"/", "/robots.txt", "/llms.txt", "/feed.xml", "/sitemap.xml"}
 
 
@@ -394,6 +395,9 @@ def handler_for(path, mode, allow_simulation=False, neon_url=None):
                 return
             with open_public_data(path, None if simulate else neon_url) as db:
                 self.data_source = "neon" if getattr(db, "postgres", False) else "sqlite"
+                if url.path == "/api/renewed-discussion":
+                    self.respond({"stories": renewed_stories(db, now())})
+                    return
                 if url.path == "/api/hashtags":
                     text = query.get("q", [""])[0].strip().lstrip("#").casefold()
                     selected = query.get("tag", [""])[0].strip().lstrip("#").casefold()

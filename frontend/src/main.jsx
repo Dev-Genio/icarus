@@ -445,6 +445,27 @@ function EventDetail({ event, person, query, revision, simulation, missing, load
   </aside>;
 }
 
+function RenewedDiscussion({ revision }) {
+  const { t, formatDate } = useLanguage();
+  const { data } = usePoll('/api/renewed-discussion', revision);
+  if (!data?.stories?.length) return null;
+  return <section className="panel renewed-discussion" aria-labelledby="renewed-discussion-heading">
+    <div className="section-heading"><div className="section-title">
+      <span className="section-emblem"><Icon name="amphitheatre" size={20}/></span>
+      <div><h2 id="renewed-discussion-heading">{t('Discussion picking up again')}</h2>
+        <p>{t('Older stories with a surge in reactions over the past 3 hours.')}</p></div>
+    </div></div>
+    <ul>{data.stories.map(story => <li key={story.id}>
+      <a href={eventPath(story.id)}>{story.title}</a>
+      <small>{t('{n} recent reactions', { n: number.format(story.recent_count) })} · {t('Story date')}{' '}
+        <time dateTime={story.occurred_at}>{formatDate.format(new Date(story.occurred_at))}</time>
+        {story.hashtag && <> · #{story.hashtag}</>}
+        {story.trend && <> · {story.trend}</>}
+      </small>
+    </li>)}</ul>
+  </section>;
+}
+
 function EventList({ filters, selected, onSelect, searching, waitingForSearch, revision, tag, selectTag }) {
   const { t, formatDate } = useLanguage();
   const [country, setCountry] = useState('known');
@@ -1078,6 +1099,7 @@ function App({ openCookies, rememberLanguage, cookieNoticeOpen }) {
             loading={fetching} selectTrend={selectTrend} selectTag={selectTag}/>}
         </div>
       </div>
+      {discoveryMode === 'news' && !searching && !simulation && !demo && <RenewedDiscussion revision={revision}/>}
       {(!isHashtagMode || scope) && <EventList filters={filters} selected={selected?.id} onSelect={select} searching={searching}
         waitingForSearch={waitingForSearch} revision={revision} tag={tag} selectTag={selectTag}/>}
     </main>

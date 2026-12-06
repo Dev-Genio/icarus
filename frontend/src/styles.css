@@ -1220,3 +1220,27 @@ body:has(.source-dialog[open]) { overflow: hidden; }
 .event-tab-rail { background: var(--paper); }
 .event-tab-rail .tabs > button { flex: none; }
 .hashtag-story-scope { margin: 0 0 7px; color: var(--muted); font-size: .79rem; }
+
+.renewed-discussion {
+  margin-block: 1rem;
+  padding: 1rem;
+}
+
+.renewed-discussion ul {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 17rem), 1fr));
+  gap: .75rem 1.25rem;
+  margin: .75rem 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.renewed-discussion li {
+  padding-block: .55rem;
+  border-top: 1px solid var(--line, currentColor);
+}
+
+.renewed-discussion small {
+  display: block;
+  margin-top: .3rem;
+}
