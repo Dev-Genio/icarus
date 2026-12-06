@@ -1,3 +1,4 @@
+import fcntl
 import logging
 import os
 import signal
@@ -5,8 +6,33 @@ import subprocess
 import sys
 import threading
 import time
+from pathlib import Path
 
 from .store import database, now, source_state, stamp
+
+
+# The local model serves one request at a time. Space out background enrichment
+# and let reaction collection and review run while that work is cooling down.
+ENRICHMENT_INTERVALS = {"analysis": 120, "topics": 90, "locations": 120, "stories": 180}
+
+
+def run_task(task, path, work):
+    interval = ENRICHMENT_INTERVALS.get(task)
+    if interval is None:
+        return work(path)
+    with Path(path).with_suffix(".enrichment.lock").open("a") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return
+        last_run = Path(path).with_suffix(f".{task}.last-run")
+        try:
+            if time.time() - last_run.stat().st_mtime < interval:
+                return
+        except FileNotFoundError:
+            pass
+        last_run.touch()
+        return work(path)
 
 
 def stop_worker(worker):
@@ -101,6 +127,7 @@ if __name__ == "__main__":
 
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     task, path = sys.argv[1:]
-    {"headlines": collect_headlines, "trends": collect_trends, "reactions": collect_public_reactions,
+    work = {"headlines": collect_headlines, "trends": collect_trends, "reactions": collect_public_reactions,
      "analysis": analyze, "topics": categorize_news, "locations": locate_news, "sentiment": review_reactions,
-     "social": lambda db: collect_public_social(db, limit=2), "stories": collect_stories, "translations": collect_translations}[task](path)
+     "social": lambda db: collect_public_social(db, limit=2), "stories": collect_stories, "translations": collect_translations}[task]
+    run_task(task, path, work)

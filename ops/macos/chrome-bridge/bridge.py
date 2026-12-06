@@ -190,8 +190,8 @@ def import_batch(event_id, rows):
             thread_review_cache.clear()
             thread_review_window = window
         samples = relevant_browser_posts(dict(event), posts.values(), model, thread_review_cache)
-        for start in range(0, len(samples), 12):
-            sample = samples[start:start + 12]
+        for start in range(0, len(samples), 4):
+            sample = samples[start:start + 4]
             # X and Reddit IDs occupy separate namespaces in the database.
             by_id = {str(index): row for index, row in enumerate(sample)}
             labels = model.reactions(dict(event), [row | {"source_id": key} for key, row in by_id.items()])
