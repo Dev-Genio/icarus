@@ -27,6 +27,7 @@ from backend.reaction_coverage import uncovered_browser_targets
 from backend.resurfacing import older_hashtag_targets, trend_signals
 from backend.reddit_relevance import relevant_browser_posts
 from backend.store import database, save_reaction, stamp
+from backend.sources import cooldown_deadline, reddit_cooldown
 from dashboard import console_status
 from tag_explorer import explore
 
@@ -377,6 +378,9 @@ class Bridge(BaseHTTPRequestHandler):
                 if tags and (tags != last_tags[0] or now - last_tags[1] >= 300):
                     record("chrome_hashtags", tags=tags)
                     last_tags = (tags, now)
+            if cooldown_deadline(reddit_cooldown(APP)) > datetime.now(UTC).timestamp():
+                self.respond(503, {"error": "Chrome collection is cooling down after an HTTP 429."})
+                return
             self.respond(200, targets(tags))
         else:
             self.respond(404, {})

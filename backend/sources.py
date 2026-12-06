@@ -8,8 +8,10 @@ import socket
 import subprocess
 import tempfile
 from datetime import UTC, datetime
+from email.utils import parsedate_to_datetime
 from pathlib import Path
 from urllib.parse import quote, urlencode, urlsplit
+from urllib.error import HTTPError, URLError
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 from .store import now, stamp
@@ -20,6 +22,34 @@ class NoRedirect(HTTPRedirectHandler):
         return None
 
 
+def reddit_cooldown(app=None):
+    app = app or Path(os.environ.get("ICARUS_APP_DIR", Path(__file__).resolve().parents[1]))
+    return app / "data/chrome-rate-limit-pause"
+
+
+def cooldown_deadline(path):
+    try:
+        return int(path.read_text().strip())
+    except (OSError, ValueError):
+        return 0
+
+
+def note_reddit_rate_limit(path, retry_after):
+    clock = now().timestamp()
+    deadline = int(clock) + 300
+    if retry_after:
+        try:
+            retry = clock + int(retry_after) if retry_after.isdecimal() else parsedate_to_datetime(retry_after).timestamp()
+            deadline = max(deadline, int(retry))
+        except (OverflowError, TypeError, ValueError):
+            pass
+    deadline = max(deadline, cooldown_deadline(path))
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(mode="w", dir=path.parent, delete=False) as file:
+        file.write(str(deadline))
+    os.replace(file.name, path)
+
+
 def open_response(url, params=None, headers=None, payload=None, timeout=25):
     if params:
         url += "?" + urlencode(params)
@@ -27,7 +57,16 @@ def open_response(url, params=None, headers=None, payload=None, timeout=25):
     headers = {"Accept": "application/json", **(headers or {})}
     if body is not None:
         headers["Content-Type"] = "application/json"
-    return build_opener(NoRedirect()).open(Request(url, data=body, headers=headers), timeout=timeout)
+    host = urlsplit(url).hostname or ""
+    cooldown = reddit_cooldown() if host in {"reddit.com", "redd.it"} or host.endswith((".reddit.com", ".redd.it")) else None
+    if cooldown is not None and cooldown_deadline(cooldown) > now().timestamp():
+        raise URLError("Reddit rate-limit cooldown is active.")
+    try:
+        return build_opener(NoRedirect()).open(Request(url, data=body, headers=headers), timeout=timeout)
+    except HTTPError as error:
+        if cooldown is not None and error.code == 429:
+            note_reddit_rate_limit(cooldown, error.headers.get("Retry-After"))
+        raise
 
 
 def request(url, params=None, headers=None, payload=None, timeout=25):
