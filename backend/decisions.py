@@ -359,17 +359,21 @@ class QwenDecisions(DecisionQuestions):
         properties = {name: {"type": "string", "enum": values}
                       for name, values in expected.items()}
         # Keep instructions separate from the untrusted article and post text.
-        rubric = []
+        rubric = {}
         for item in questions:
-            descriptions = {choice["value"]: choice["description"] for choice in item["choices"]
-                            if choice.get("description")}
-            rubric.append({"key": item["name"], "instruction": item["instructions"],
-                           "choice_descriptions": descriptions})
+            descriptions = tuple((choice["value"], choice["description"])
+                                 for choice in item["choices"] if choice.get("description"))
+            rubric.setdefault((item["instructions"], descriptions), []).append(item["name"])
+        grouped_rubric = [
+            {"keys": keys, "instruction": instruction, "choice_descriptions": dict(descriptions)}
+            for (instruction, descriptions), keys in rubric.items()
+        ]
         labels = self.client.generate(
             "Answer each indexed question using only its corresponding evidence. "
             "Return an object containing one allowed choice per key. "
             "Use the supplied choice definitions and choose the uncertainty option where applicable. "
-            "Question rubric: " + json.dumps(rubric, ensure_ascii=False),
+            "Each rubric entry applies to every key it lists. Question rubric: "
+            + json.dumps(grouped_rubric, ensure_ascii=False),
             evidence,
             schema={"type": "object", "properties": properties, "required": list(expected),
                     "additionalProperties": False},
