@@ -1,6 +1,6 @@
 """Relevance checks for Reddit comments captured from browser threads."""
 
-from .keywords import STOP, words
+from .keywords import STOP, key as normalized_title, words
 from .reddit_backfill import comment_link
 
 PERSONAL_ADVICE_SUBREDDITS = {
@@ -23,7 +23,7 @@ def unrelated_personal_thread(event_title, thread_title, text, url):
     return not ((anchors - STOP - GENERIC_TERMS) & evidence)
 
 
-def relevant_browser_posts(event, posts, model, cache=None):
+def relevant_browser_posts(event, posts, model, cache=None, verified_threads=None):
     """Review each Reddit thread once per batch before reviewing its comments."""
     threads = {}
     candidates = []
@@ -41,12 +41,14 @@ def relevant_browser_posts(event, posts, model, cache=None):
         threads.setdefault(thread_id, title)
         candidates.append((thread_id, post))
 
-    accepted = {None}
+    verified_threads = verified_threads or {}
+    accepted = {None, *(thread_id for thread_id, title in threads.items()
+                        if thread_id in verified_threads and normalized_title(title) == normalized_title(verified_threads[thread_id]))}
     cache = {} if cache is None else cache
     keys = {thread_id: (event.get("id"), event["title"], thread_id, title)
             for thread_id, title in threads.items()}
     accepted.update(thread_id for thread_id, key in keys.items() if cache.get(key))
-    thread_ids = [thread_id for thread_id, key in keys.items() if key not in cache]
+    thread_ids = [thread_id for thread_id, key in keys.items() if key not in cache and thread_id not in accepted]
     for start in range(0, len(thread_ids), 12):
         batch = thread_ids[start:start + 12]
         evidence = [{"headline": threads[thread_id], "context": ""} for thread_id in batch]

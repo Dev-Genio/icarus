@@ -1,4 +1,5 @@
 """Loopback bridge between the Chrome capture extension and Icarus."""
+import hashlib
 import hmac
 import json
 import os
@@ -7,7 +8,6 @@ import re
 import sqlite3
 import sys
 import threading
-from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -32,8 +32,9 @@ from tag_explorer import explore
 
 PORT = 18746
 TOKEN = (Path(__file__).resolve().parent / "token").read_text().strip()
-POOL = ThreadPoolExecutor(max_workers=1)
-SLOTS = threading.BoundedSemaphore(3)
+CAPTURE_QUEUE = DB.with_name("chrome-capture.sqlite3")
+CAPTURE_READY = threading.Event()
+CAPTURE_LIMIT = 240
 trend_lock = threading.Lock()
 last_tags = (None, 0)
 thread_review_cache = {}
@@ -142,80 +143,121 @@ def targets(hashtags=()):
     return jobs
 
 
-def import_batch(event_id, rows):
+def review_capture(event_id, rows):
     global thread_review_window
-    try:
+    with database(DB) as db:
+        event = db.execute("SELECT * FROM events WHERE id=?", (event_id,)).fetchone()
+        known = {(row[0], row[1]) for row in db.execute(
+            "SELECT platform,source_id FROM public_social_reviews WHERE event_id=?", (event_id,))}
+        verified_threads = {reddit_thread_id(row[0]): row[1] for row in db.execute(
+            "SELECT url,title FROM event_discussion_links WHERE event_id=? AND platform='reddit'", (event_id,))}
+    if not event:
+        return
+    clock = datetime.now(UTC)
+    posts = {}
+    for item in rows[:80]:
+        if not isinstance(item, dict) or not isinstance(item.get("url"), str):
+            continue
+        link = post_link(item["url"])
+        if not link:
+            continue
+        platform, identity, url = link
+        context = None
+        if platform == "reddit":
+            comment = comment_link(url)
+            if not comment:
+                continue
+            identity = comment[1]
+            context = str(item.get("threadTitle") or "")[:240]
+        try:
+            date = datetime.fromisoformat(item.get("timestamp", ""))
+        except (TypeError, ValueError):
+            continue
+        body = item.get("text")
+        if ((platform, identity) in known or not date.tzinfo or
+                not clock - timedelta(days=7) <= date <= clock or not isinstance(body, str)):
+            continue
+        row = candidate(platform, identity, url, body[:4000], date.isoformat(), context,
+                        author_name=item.get("author"))
+        if row:
+            posts[platform, identity] = row
+    if not posts:
+        return
+    _, model_url = decision_config()
+    if not model_url:
+        raise ValueError("Local Qwen is required.")
+    model = decision_model(DB, None, model_url)
+    window = int(clock.timestamp()) // 1800
+    if thread_review_window != window:
+        thread_review_cache.clear()
+        thread_review_window = window
+    samples = relevant_browser_posts(dict(event), posts.values(), model, thread_review_cache, verified_threads)
+    samples.sort(key=lambda row: row["posted_at"], reverse=True)
+    for start in range(0, len(samples), 4):
+        sample = samples[start:start + 4]
+        # X and Reddit IDs occupy separate namespaces in the database.
+        by_id = {str(index): row for index, row in enumerate(sample)}
+        labels = model.reactions(dict(event), [row | {"source_id": key} for key, row in by_id.items()])
         with database(DB) as db:
-            event = db.execute("SELECT * FROM events WHERE id=?", (event_id,)).fetchone()
-            known = {(row[0], row[1]) for row in db.execute(
-                "SELECT platform,source_id FROM public_social_reviews WHERE event_id=?", (event_id,))}
-        if not event:
-            return
-        clock = datetime.now(UTC)
-        posts = {}
-        for item in rows[:80]:
-            if not isinstance(item, dict) or not isinstance(item.get("url"), str):
-                continue
-            link = post_link(item["url"])
-            if not link:
-                continue
-            platform, identity, url = link
-            context = None
-            if platform == "reddit":
-                comment = comment_link(url)
-                if not comment:
-                    continue
-                identity = comment[1]
-                context = str(item.get("threadTitle") or "")[:240]
-            try:
-                date = datetime.fromisoformat(item.get("timestamp", ""))
-            except (TypeError, ValueError):
-                continue
-            body = item.get("text")
-            if ((platform, identity) in known or not date.tzinfo or
-                    not clock - timedelta(days=7) <= date <= clock or not isinstance(body, str)):
-                continue
-            row = candidate(platform, identity, url, body[:4000], date.isoformat(), context,
-                            author_name=item.get("author"))
-            if row:
-                posts[platform, identity] = row
-        if not posts:
-            return
-        _, model_url = decision_config()
-        if not model_url:
-            raise ValueError("Local Qwen is required.")
-        model = decision_model(DB, None, model_url)
-        window = int(clock.timestamp()) // 1800
-        if thread_review_window != window:
-            thread_review_cache.clear()
-            thread_review_window = window
-        samples = relevant_browser_posts(dict(event), posts.values(), model, thread_review_cache)
-        for start in range(0, len(samples), 4):
-            sample = samples[start:start + 4]
-            # X and Reddit IDs occupy separate namespaces in the database.
-            by_id = {str(index): row for index, row in enumerate(sample)}
-            labels = model.reactions(dict(event), [row | {"source_id": key} for key, row in by_id.items()])
-            with database(DB) as db:
-                before = db.total_changes
-                for label in labels:
-                    row = by_id[label["source_id"]]
-                    save_reaction(db, dict(
-                        platform=row["platform"], source_id=row["source_id"], event_id=event_id,
-                        url=row["url"], posted_at=row["posted_at"], reaction=row["text"],
-                        source_text=row["text"], author_name=row.get("author_name"),
-                        discussion_context=row.get("discussion_context"), context_reviewed=1,
-                        person_category=label["person_category"], sentiment=label["sentiment"],
-                        emotion=label["emotion"], analysis_method=model.method,
-                        decision_context=label.get("decision_context")))
-                saved = db.total_changes - before
-                db.executemany("INSERT OR IGNORE INTO public_social_reviews VALUES (?, ?, ?)",
-                               ((event_id, row["platform"], row["source_id"]) for row in sample))
-            record("chrome_review", reviewed=len(sample), accepted=len(labels), saved=saved)
-            logging.info("Reviewed %s Chrome reactions for %s; accepted %s", len(sample), event_id, len(labels))
-    except Exception:
-        logging.exception("Chrome capture import failed for %s", event_id)
-    finally:
-        SLOTS.release()
+            before = db.total_changes
+            for label in labels:
+                row = by_id[label["source_id"]]
+                save_reaction(db, dict(
+                    platform=row["platform"], source_id=row["source_id"], event_id=event_id,
+                    url=row["url"], posted_at=row["posted_at"], reaction=row["text"],
+                    source_text=row["text"], author_name=row.get("author_name"),
+                    discussion_context=row.get("discussion_context"), context_reviewed=1,
+                    person_category=label["person_category"], sentiment=label["sentiment"],
+                    emotion=label["emotion"], analysis_method=model.method,
+                    decision_context=label.get("decision_context")))
+            saved = db.total_changes - before
+            db.executemany("INSERT OR IGNORE INTO public_social_reviews VALUES (?, ?, ?)",
+                           ((event_id, row["platform"], row["source_id"]) for row in sample))
+        record("chrome_review", reviewed=len(sample), accepted=len(labels), saved=saved)
+        logging.info("Reviewed %s Chrome reactions for %s; accepted %s", len(sample), event_id, len(labels))
+
+
+def enqueue_capture(event_id, rows):
+    payload = json.dumps(rows[:80], sort_keys=True, separators=(",", ":"))
+    digest = hashlib.sha256(payload.encode()).hexdigest()
+    now = datetime.now(UTC)
+    with database(CAPTURE_QUEUE) as db:
+        db.execute("BEGIN IMMEDIATE")
+        db.execute("DELETE FROM captures WHERE queued_at < ?", (stamp(now - timedelta(days=7)),))
+        if db.execute("SELECT 1 FROM captures WHERE event_id=? AND digest=?", (event_id, digest)).fetchone():
+            return True
+        if db.execute("SELECT count(*) FROM captures").fetchone()[0] >= CAPTURE_LIMIT:
+            return False
+        db.execute("INSERT INTO captures VALUES (?, ?, ?, ?, ?)",
+                   (event_id, digest, payload, stamp(now), stamp(now)))
+    CAPTURE_READY.set()
+    return True
+
+
+def process_captures():
+    while True:
+        CAPTURE_READY.clear()
+        if (APP / "model.paused").is_file():
+            CAPTURE_READY.wait(15)
+            continue
+        with database(CAPTURE_QUEUE) as db:
+            row = db.execute("""
+                SELECT * FROM captures WHERE retry_at<=? ORDER BY queued_at, rowid LIMIT 1
+            """, (stamp(datetime.now(UTC)),)).fetchone()
+        if row is None:
+            CAPTURE_READY.wait(10)
+            continue
+        identity = (row["event_id"], row["digest"])
+        try:
+            review_capture(row["event_id"], json.loads(row["payload"]))
+        except Exception:
+            logging.exception("Chrome capture import failed for %s; it will be retried", row["event_id"])
+            retry = stamp(datetime.now(UTC) + timedelta(minutes=5))
+            with database(CAPTURE_QUEUE) as db:
+                db.execute("UPDATE captures SET retry_at=? WHERE event_id=? AND digest=?", (retry, *identity))
+        else:
+            with database(CAPTURE_QUEUE) as db:
+                db.execute("DELETE FROM captures WHERE event_id=? AND digest=?", identity)
 
 
 class Bridge(BaseHTTPRequestHandler):
@@ -327,14 +369,19 @@ class Bridge(BaseHTTPRequestHandler):
         except (ValueError, TypeError, KeyError):
             self.respond(400, {})
             return
-        if not SLOTS.acquire(blocking=False):
+        if not enqueue_capture(event, rows):
             record("chrome_queue_busy")
             self.respond(429, {})
             return
-        POOL.submit(import_batch, event, rows)
         self.respond(202, {})
 
 
 if __name__ == "__main__":
     logging.basicConfig(level=logging.INFO)
+    with database(CAPTURE_QUEUE) as db:
+        db.execute("""CREATE TABLE IF NOT EXISTS captures (
+            event_id TEXT, digest TEXT, payload TEXT, queued_at TEXT, retry_at TEXT,
+            PRIMARY KEY (event_id, digest)
+        )""")
+    threading.Thread(target=process_captures, daemon=True).start()
     ThreadingHTTPServer(("127.0.0.1", PORT), Bridge).serve_forever()
