@@ -64,9 +64,10 @@ def matching_hashtag(tags, headlines):
     return None
 
 
-def search_urls(terms):
+def search_urls(terms, *, require_all=False):
+    reddit_query = " AND ".join(f'"{word}"' for word in terms.split()) if require_all else terms
     return [
-        "https://www.reddit.com/search/?" + urlencode({"q": terms, "sort": "new", "t": "week"}),
+        "https://www.reddit.com/search/?" + urlencode({"q": reddit_query, "sort": "new", "t": "week"}),
         "https://x.com/search?" + urlencode({"q": terms, "f": "live"}),
     ]
 
@@ -168,7 +169,7 @@ def targets(hashtags=()):
                 elif tag == older_tags.get(event_id):
                     urls.extend(search_urls(tag)[:1])
             if terms:
-                urls.extend(search_urls(terms))
+                urls.extend(search_urls(terms, require_all=True))
             jobs.extend({"event": event_id, "url": url} for url in dict.fromkeys(urls))
     return list({(job["event"], job["url"]): job for job in jobs}.values())
 
