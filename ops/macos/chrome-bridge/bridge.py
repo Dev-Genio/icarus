@@ -22,6 +22,7 @@ from backend.decisions import decision_config, decision_model
 from backend.public_links import post_link, reddit_thread_id
 from backend.public_reactions import candidate
 from backend.reddit_backfill import comment_link
+from backend.reaction_coverage import uncovered_browser_targets
 from backend.reddit_relevance import relevant_browser_posts
 from backend.store import database, save_reaction, stamp
 from dashboard import console_status
@@ -33,6 +34,8 @@ POOL = ThreadPoolExecutor(max_workers=1)
 SLOTS = threading.BoundedSemaphore(3)
 trend_lock = threading.Lock()
 last_tags = (None, 0)
+thread_review_cache = {}
+thread_review_window = None
 
 
 STOP_WORDS = set("after with from about will have says over into amid this what when where latest breaking live updates report more today".split())
@@ -98,8 +101,11 @@ def targets(hashtags=()):
                 WHERE id LIKE 'news-%' AND occurred_at BETWEEN ? AND ?
             )
             SELECT id, title FROM recent
-            ORDER BY category_rank > 2, occurred_at DESC, id LIMIT 24
+            ORDER BY category_rank > 2, occurred_at DESC, id LIMIT 12
         """, (stamp(clock - timedelta(days=2)), stamp(clock))).fetchall()
+        coverage = uncovered_browser_targets(db, clock)
+        coverage_ids = {row["id"] for row in coverage}
+        events = coverage + [row for row in events if row["id"] not in coverage_ids]
         jobs = []
         covered = {event["id"] for event in events}
         extra_ids = [event_id for event_id in keywords if event_id not in covered][:8]
@@ -133,6 +139,7 @@ def targets(hashtags=()):
 
 
 def import_batch(event_id, rows):
+    global thread_review_window
     try:
         with database(DB) as db:
             event = db.execute("SELECT * FROM events WHERE id=?", (event_id,)).fetchone()
@@ -174,7 +181,11 @@ def import_batch(event_id, rows):
         if not model_url:
             raise ValueError("Local Qwen is required.")
         model = decision_model(DB, None, model_url)
-        samples = relevant_browser_posts(dict(event), posts.values(), model)
+        window = int(clock.timestamp()) // 1800
+        if thread_review_window != window:
+            thread_review_cache.clear()
+            thread_review_window = window
+        samples = relevant_browser_posts(dict(event), posts.values(), model, thread_review_cache)
         for start in range(0, len(samples), 12):
             sample = samples[start:start + 12]
             # X and Reddit IDs occupy separate namespaces in the database.
