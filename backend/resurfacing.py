@@ -81,10 +81,10 @@ def renewed_stories(db, clock):
         )
         SELECT e.id, e.title, e.occurred_at, a.recent_count, a.latest_reaction_at
         FROM activity a JOIN events e ON e.id=a.story_id
-        WHERE e.id LIKE 'news-%' AND e.occurred_at<=?
+        WHERE e.id LIKE ? AND e.occurred_at<=?
           AND a.recent_count>=4 AND a.recent_count*7>=2*a.prior_count
         ORDER BY a.recent_count DESC, a.latest_reaction_at DESC, e.id LIMIT 8
-    """, (stamp(clock - timedelta(days=1)), end, recent, recent,
+    """, (stamp(clock - timedelta(days=1)), end, recent, recent, "news-%",
           stamp(clock - timedelta(days=2)))).fetchall()
     if not rows:
         return []
